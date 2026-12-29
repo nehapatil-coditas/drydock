@@ -224,6 +224,7 @@ async function firstVisit() {
   await go(p, '');
   await p.tap(T('home-start-link'));
   await p.waitForSelector('.lesson');
+  assert.equal(await p.$$eval('#journey .journey a', (a) => a.length), 5, 'the journey stands in its section on a phone');
   await p.tap(T('lesson-next-link'));
   await p.waitForSelector(T('lesson-run-0'));
   await p.tap(T('lesson-run-0'));

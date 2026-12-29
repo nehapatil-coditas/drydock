@@ -5,6 +5,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { TRACKS } from '../public/js/labs/index.js';
 import { WORDS } from '../public/js/learn/words.js';
 import { KIT } from '../public/js/learn/kit.js';
+import { ART } from '../public/js/how/art.js';
+import { sceneFor } from '../public/js/how/scenes.js';
 import { LESSONS, PATH, START, lessonFor, lessonWorld } from '../public/js/learn/index.js';
 
 test('every lab has a lesson, and the path contains both once', () => {
@@ -61,4 +63,10 @@ test('every word in the word list leads to a lesson', () => {
   for (const [word, , id] of WORDS) assert.ok(lessonFor(id), word);
   assert.equal(new Set(WORDS.map((x) => x[0])).size, WORDS.length);
 });
+test('every step of a journey has a drawing and a simulation', () => {
+  const steps = LESSONS.flatMap((l) => l.parts.flatMap((p) => p.journey ?? []));
+  assert.equal(steps.length, 5);
+  for (const [name, , kind, , , sim] of steps) { assert.ok(ART[kind], name); assert.ok(sceneFor(sim), name); }
+});
+test('no lesson leaves half the page empty', () => { for (const l of LESSONS) assert.ok(l.view || l.parts.some((p) => p.journey), l.id); });
 test('lesson text has no em dashes', () => { for (const f of readdirSync('public/js/learn')) assert.ok(!readFileSync(`public/js/learn/${f}`, 'utf8').includes('\u2014'), f); });

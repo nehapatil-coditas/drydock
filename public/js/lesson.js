@@ -3,6 +3,7 @@ import { lessonFor, lessonWorld, trackOf } from './learn/index.js';
 import { KIT } from './learn/kit.js';
 import { drawView, sendTraffic, viewName, esc } from './viz.js';
 import { play } from './sound.js';
+import { drawing } from './how/art.js';
 
 export const rich = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
 const where = (w) => (w.cwd === w.env.HOME ? '~' : w.cwd.replace(`${w.env.HOME}/`, '~/'));
@@ -16,15 +17,16 @@ export function lessonPage(app, id, { store, next, scene }) {
   const l = lessonFor(id);
   const track = trackOf(id);
   const $ = (s, el = app) => el.querySelector(s);
+  const journey = l.parts.find((p) => p.journey);
   const tries = l.parts.flatMap((p) => p.tries ?? []);
   let n = 0;
-  const part = (p) => `<section><h2>${esc(p.h)}</h2>${p.p.map((x) => `<p>${rich(x)}</p>`).join('')}
+  const part = (p) => `<section${p === journey ? ' id="journey"' : ''}><h2>${esc(p.h)}</h2>${p.p.map((x) => `<p>${rich(x)}</p>`).join('')}
     ${p.flow ? `<ol class="flow">${p.flow.map(([a, b]) => `<li><b>${rich(a)}</b>${b ? `<span>${rich(b)}</span>` : ''}</li>`).join('')}</ol>` : ''}
     ${p.table ? `<dl class="ref">${p.table.map(([a, b]) => `<div><dt><code>${esc(a)}</code></dt><dd>${rich(b)}</dd></div>`).join('')}</dl>` : ''}
     ${p.code ? `<pre tabindex="0">${esc(p.code)}</pre>` : ''}${(p.tries ?? []).map((t) => example(n++, t.cmd)).join('')}${(p.after ?? []).map((x) => `<p>${rich(x)}</p>`).join('')}</section>`;
 
   document.title = `${l.title} - DevOps by Doing`;
-  app.innerHTML = `<div class="wrap lesson t-${track?.id ?? 'start'} ${l.view ? '' : 'plain'}"><article>
+  app.innerHTML = `<div class="wrap lesson t-${track?.id ?? 'start'}"><article>
     <p class="crumb"><a href="#/">Learn</a> / ${esc(track?.name ?? 'Start here')}</p><h1>${esc(l.title)}</h1><p class="goal">${rich(l.goal)}</p>${scene ? `<p class="watch"><a href="#/how/${scene.id}" data-testid="lesson-scene-link">Watch it first: ${esc(scene.title)}</a></p>` : ''}
     ${l.view ? '<p class="quiet">Press Run on each example. You can also change the command first.</p>' : ''}
     ${l.parts.map(part).join('')}
@@ -32,7 +34,8 @@ export function lessonPage(app, id, { store, next, scene }) {
     <section><h2>A common mistake</h2><p>${rich(l.slip)}</p></section>
     <section id="quiz"><h2>Check yourself</h2>${l.quiz.map((q, i) => `<fieldset data-q="${i}"><legend>${rich(q.q)}</legend>${q.a.map((a, j) => `<button type="button" data-a="${j}" aria-pressed="false" data-testid="lesson-answer-${i}-${j}">${rich(a)}</button>`).join('')}<p class="why" role="status"></p></fieldset>`).join('')}</section>
     <section class="onward" id="onward"></section></article>
-    ${l.view ? `<aside aria-label="Live diagram"><h2>${viewName(l.view)}, live</h2><div class="view" tabindex="0"></div><p class="quiet">Try anything else on this system:</p>${example('free', '')}</aside>` : ''}</div>`;
+    ${l.view ? `<aside aria-label="Live diagram"><h2>${viewName(l.view)}, live</h2><div class="view" tabindex="0"></div><p class="quiet">Try anything else on this system:</p>${example('free', '')}</aside>` : ''}
+    ${journey ? `<aside aria-label="The journey in pictures"><h2>From an idea to your users</h2><ol class="journey">${journey.journey.map(([name, text, kind, says, topic, sim]) => `<li class="t-${topic}"><a href="#/how/${sim}" data-testid="journey-${sim}"><i class="place is-ok">${drawing(kind, ['ok', says], {})}</i><span><b>${esc(name)}</b>${esc(text)}</span></a></li>`).join('')}</ol><p class="quiet">Choose a step to watch how it works.</p></aside>` : ''}</div>`;
 
   function onward() {
     const done = store.learned(id);
@@ -58,11 +61,16 @@ export function lessonPage(app, id, { store, next, scene }) {
     play(finished ? 'win' : ok ? 'step' : 'error');
     if (finished) { store.learn(id); onward(); }
   };
-  if (!l.view) return null;
+  // On a wide screen the picture stays beside the text. On a narrow one it follows what it belongs to.
+  const aside = $('aside');
+  const narrow = matchMedia('(max-width: 999px)');
+  const place = () => { if (!narrow.matches) $('.lesson').append(aside); else if (journey) $('#journey').append(aside); else ([...app.querySelectorAll('article .ran')].pop() ?? $('article .try')).after(aside); };
+  narrow.addEventListener('change', place);
+  place();
+  if (!l.view) return () => narrow.removeEventListener('change', place);
 
   // ---- examples
   let w = lessonWorld(l);
-  const aside = $('aside');
   const view = $('.view', aside);
   const free = $('[data-n=free]');
   const draw = () => { drawView(l.view, w, view); $('.t-prompt', free).textContent = `${where(w)} $`; };
@@ -103,14 +111,9 @@ export function lessonPage(app, id, { store, next, scene }) {
     draw();
   }
 
-  // On a wide screen the diagram stays beside the text. On a narrow one it follows the example that ran last.
-  const narrow = matchMedia('(max-width: 999px)');
-  const place = () => { if (narrow.matches) ([...app.querySelectorAll('article .ran')].pop() ?? $('article .try')).after(aside); else $('.lesson').append(aside); };
   const refit = () => app.querySelectorAll('.try textarea').forEach(fit);
-  narrow.addEventListener('change', place);
   addEventListener('resize', refit);
   document.fonts.ready.then(refit);
-  place();
   app.querySelectorAll('.try').forEach((box) => {
     const input = $('textarea', box);
     $('form', box).onsubmit = (e) => { e.preventDefault(); run(box); };
