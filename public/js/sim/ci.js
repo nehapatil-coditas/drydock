@@ -190,7 +190,7 @@ export const ci = {
   node({ w, args }) {
     if (args[0] === '--version' || args[0] === '-v') return 'v22.11.0';
     if (args[0] === '--test') return runTests(w);
-    return fail('node: only "node --test" is modelled outside containers. Use Real Mode or docker run.');
+    return fail('node: only "node --test" is modelled outside containers. Use docker run for anything else.');
   },
   eslint({ w, args }) {
     if (!w.fs.exists(w.path('node_modules'))) fail('sh: eslint: not found. Run npm ci first.', 127);

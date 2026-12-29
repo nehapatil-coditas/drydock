@@ -1,7 +1,8 @@
 import { linuxLabs, gitLabs } from './foundations.js';
 import { dockerLabs, k8sLabs, APPS } from './containers.js';
 import { cicdLabs, terraformLabs, monitoringLabs, cartFiles, httpMetrics, promService } from './delivery.js';
-import { incidents } from './incidents.js';
+import { incidents as drills } from './incidents.js';
+import { awsLabs, awsIncidents } from './aws.js';
 import { World } from '../sim/world.js';
 import { newCluster } from '../sim/k8s.js';
 import { makeService } from '../sim/linux.js';
@@ -13,16 +14,18 @@ export const TRACKS = [
   { id: 'docker', name: 'Docker', blurb: 'Images, networks, volumes and Compose', labs: dockerLabs },
   { id: 'kubernetes', name: 'Kubernetes', blurb: 'Deployments, Services, config and rollouts', labs: k8sLabs },
   { id: 'cicd', name: 'CI/CD', blurb: 'Pipelines, gates and delivery', labs: cicdLabs },
+  { id: 'aws', name: 'AWS', blurb: 'Access, files, servers, networks and functions', labs: awsLabs },
   { id: 'terraform', name: 'Terraform', blurb: 'Plans, state, imports and refactoring', labs: terraformLabs },
   { id: 'monitoring', name: 'Monitoring', blurb: 'PromQL and alerts worth waking up for', labs: monitoringLabs },
 ];
 for (const t of TRACKS) for (const l of t.labs) l.track = t.id;
+const incidents = [...drills, ...awsIncidents];
 for (const i of incidents) i.track = 'incident';
 
 const APP = '/home/dev/app';
 export const sandbox = {
   id: 'sandbox', track: 'sandbox', title: 'Open sandbox', steps: [],
-  intro: ['No goals and no checks. You have a server with nginx, a Git repository with a remote, Docker, a two-node Kubernetes cluster, an empty cloud account and Prometheus.', 'Break things. Undo steps back one command, and Reset gives you a fresh world.'],
+  intro: ['No goals and no checks. You have a server with nginx, a Git repository with a remote, Docker, a two-node Kubernetes cluster, an empty AWS account and Prometheus.', 'Break things. Undo steps back one command, and Reset gives you a fresh world.'],
   world: () => ({
     cwd: APP, k8s: newCluster(), apps: APPS,
     services: { nginx: makeService('nginx', { desc: 'A high performance web server', user: 'www-data', root: '/var/www/html', portFrom: { file: '/etc/nginx/nginx.conf', re: '^\\s*listen\\s+(\\d+)' } }), prometheus: promService() },

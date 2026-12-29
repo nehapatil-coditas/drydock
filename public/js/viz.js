@@ -6,6 +6,7 @@ import { quote } from './sim/shell.js';
 import { play, calm } from './sound.js';
 import { firing, query } from './sim/prom.js';
 import { plan } from './sim/terraform.js';
+import { isPublicSubnet, isPublic, s3Keys, targets, lbArn, REGION } from './sim/aws.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const bar = (pct, cls = '') => `<span class="bar ${cls}"><i data-w="${Math.max(1, Math.min(100, Math.round(pct)))}"></i></span>`;
@@ -84,6 +85,30 @@ function cicd(w) {
   <ol class="jobs">${r.jobs.map((j) => `<li ${key('j' + r.id + j.name)} class="box ${j.status === 'failure' ? 'down' : j.status === 'skipped' ? 'skip' : ''}"><b>${ask(`gh run view ${r.id} ${j.status === 'failure' ? '--log-failed' : '--log'}`, j.name)}</b>${state(j.status === 'success', j.status)}${j.needs.length ? `<span>after ${j.needs.map(esc).join(', ')}</span>` : ''}<ul>${j.steps.map((s) => `<li class="${s.status}">${esc(s.name)}</li>`).join('')}</ul></li>`).join('')}</ol>${past}${w.k8s ? kubernetes(w) : ''}`;
 }
 
+function aws(w) {
+  const of = (type) => Object.entries(w.cloud).filter(([, x]) => x.type === type);
+  const name = (x) => x.attrs.tags?.Name ?? x.attrs.name;
+  const inst = ([id, x]) => { const s = x.state ?? 'running'; return `<li ${key(id)} class="box ${s === 'running' ? '' : 'down'}"><b>${ask(`aws ec2 describe-instances --instance-ids ${id}`, name(x) ?? id)}</b><span>${esc(name(x) ? `${id}, ` : '')}${esc(x.attrs.instance_type)}</span>${state(s === 'running', s)}${x.pub && s === 'running' ? `<span>${esc(x.pub)}</span>` : ''}</li>`; };
+  const db = ([id, x]) => `<li ${key(id)} class="box"><b>${ask('aws rds describe-db-instances', id)}</b><span>${esc(x.attrs.engine)}</span></li>`;
+  const boxes = (l) => `<ul class="boxes">${l.join('') || '<li class="quiet">empty</li>'}</ul>`;
+  const vpcs = of('aws_vpc').map(([v, x]) => {
+    const gate = of('aws_internet_gateway').find(([, g]) => g.attrs.vpc_id === v);
+    const subs = of('aws_subnet').filter(([, s]) => s.attrs.vpc_id === v);
+    return `<section class="net" ${key(v)}><h5>${ask('aws ec2 describe-vpcs', `network ${name(x) ?? v}`)}, ${esc(x.attrs.cidr_block)}. ${gate ? 'Internet gateway attached' : 'No internet gateway'}</h5><div class="nodes">${subs.map(([s, y]) => { const pub = isPublicSubnet(w, s); return `<div class="net"><h5>${ask('aws ec2 describe-route-tables', name(y) ?? s)} in ${esc(y.attrs.availability_zone ?? REGION)}: ${pub ? 'has a route to the internet' : 'no route to the internet'}</h5>${boxes([...of('aws_instance').filter(([, i]) => i.attrs.subnet_id === s).map(inst), ...of('aws_db_instance').filter(([, d]) => d.subnet === s).map(db)])}</div>`; }).join('') || none('No subnets yet.')}</div></section>`;
+  }).join('');
+  const loose = [...of('aws_instance').filter(([, i]) => !w.cloud[i.attrs.subnet_id]).map(inst), ...of('aws_db_instance').filter(([, d]) => !d.subnet).map(db)];
+  const rows = (title, l) => (l.length ? `<h4>${title}</h4><ul class="rows">${l.join('')}</ul>` : '');
+  const rights = (x) => [...(x.managed ?? []).map((m) => m.split('/').pop()), ...Object.keys(x.inline ?? {})].join(', ') || 'no policies, so nothing is allowed';
+  const out = `${rows('Load balancer', of('aws_lb').map(([id, x]) => { const t = targets(w, x.target); const ok = t.filter((y) => y.state !== 'unhealthy').length; return `<li ${key(id)}><b>${ask(`aws elbv2 describe-target-health --target-group-arn ${lbArn('targetgroup', w.cloud[x.target].attrs.name)}`, x.attrs.name)}</b>${state(ok > 0 && ok === t.length, `${ok} of ${t.length} targets in service`)}</li>`; }))}
+  ${rows('Auto Scaling', of('aws_autoscaling_group').map(([id, x]) => `<li ${key(id)}><b>${ask('aws autoscaling describe-auto-scaling-groups', x.attrs.name)}</b><span>wants ${x.attrs.desired}, from ${x.attrs.min} to ${x.attrs.max}</span></li>`))}
+  ${vpcs}${loose.length ? boxes(loose) : ''}
+  ${rows('Security groups', of('aws_security_group').map(([id, x]) => `<li ${key(id)}><b>${ask(`aws ec2 describe-security-groups --group-ids ${id}`, x.attrs.name)}</b><span>${(x.attrs.ingress ?? []).map((r) => esc(`port ${r.protocol === '-1' ? 'any' : r.from_port} from ${[...(r.cidr_blocks ?? []), ...(r.security_groups ?? []).map((g) => w.cloud[g]?.attrs.name ?? g)].map((c) => (c === '0.0.0.0/0' ? 'everyone' : c)).join(', ')}`)).join('; ') || 'nothing may come in'}</span></li>`))}
+  ${rows('Buckets', of('aws_s3_bucket').map(([id, x]) => { const k = s3Keys(x); const open = k.filter((o) => isPublic(w, id, o)).length; return `<li ${key(id)}><b>${ask(`aws s3 ls s3://${id}`, id)}</b><span>${k.length} file${k.length === 1 ? '' : 's'}</span>${state(!open, open ? `${open} public` : 'private')}</li>`; }))}
+  ${rows('Functions', of('aws_lambda_function').map(([id, x]) => `<li ${key(id)}><b>${ask(`aws lambda get-function-configuration --function-name ${x.attrs.function_name}`, x.attrs.function_name)}</b>${x.last ? state(x.last === 'ok', x.last === 'ok' ? 'last run worked' : 'last run failed') : '<span>not called yet</span>'}<span>limit ${x.attrs.timeout} s</span></li>`))}
+  ${rows('Users and roles', [...of('aws_iam_user'), ...of('aws_iam_role')].map(([id, x]) => `<li ${key(id)}><b>${ask(`aws iam list-attached-${x.type.slice(8)}-policies --${x.type.slice(8)}-name ${x.attrs.name}`, x.attrs.name)}</b><span>${esc(rights(x))}</span></li>`))}`;
+  return /<li|<section/.test(out) ? out : none('The account is empty. Things you create appear here.');
+}
+
 function terraform(w) {
   const dir = Object.keys(w.tf).find((d) => w.cwd.startsWith(d)) ?? Object.keys(w.tf)[0];
   const T = w.tf[dir] ?? { state: [] };
@@ -108,8 +133,8 @@ function monitoring(w) {
   ${w.k8s ? '' : `<p class="quiet">Rules loaded: ${w.alerts.rules.length}. Highest error share: ${Math.max(...Object.values(err)).toFixed(0)}%.</p>`}</section></div>${w.k8s ? kubernetes(w) : ''}`;
 }
 
-const VIEWS = { linux: ['Server', linux], git: ['Git', git], docker: ['Docker', docker], kubernetes: ['Kubernetes', kubernetes], cicd: ['Pipeline', cicd], terraform: ['Terraform', terraform], monitoring: ['Monitoring', monitoring] };
-const TOPIC = { Linux: 'linux', Git: 'git', Docker: 'docker', Kubernetes: 'kubernetes', 'CI/CD': 'cicd', Terraform: 'terraform', Monitoring: 'monitoring' };
+const VIEWS = { linux: ['Server', linux], git: ['Git', git], docker: ['Docker', docker], kubernetes: ['Kubernetes', kubernetes], cicd: ['Pipeline', cicd], aws: ['AWS', aws], terraform: ['Terraform', terraform], monitoring: ['Monitoring', monitoring] };
+const TOPIC = { Linux: 'linux', Git: 'git', Docker: 'docker', Kubernetes: 'kubernetes', 'CI/CD': 'cicd', AWS: 'aws', Terraform: 'terraform', Monitoring: 'monitoring' };
 
 export function viewsFor(lab) {
   if (lab.track === 'sandbox') return Object.keys(VIEWS);

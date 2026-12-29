@@ -1,11 +1,12 @@
 // Drives the site in a real browser: solves labs by typing, then checks resume, undo, layout and console errors.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { createApp } from '../server/index.js';
 import { ALL } from '../public/js/labs/index.js';
+import { SCENES } from '../public/js/how/scenes.js';
 import { LESSONS } from '../public/js/learn/index.js';
 
 const exe = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => p && existsSync(p));
@@ -79,6 +80,12 @@ async function incident() {
 
 async function everyLab() {
   const p = await open(1366, 820);
+  await go(p, '#/lab/aws-ec2');
+  await p.click(T('kit-4'));
+  assert.equal(await p.$eval(T('terminal-input'), (e) => e.value), 'aws ec2 describe-instances', 'a command from the list goes to the prompt');
+  await p.keyboard.press('Enter');
+  assert.match(await text(p, '.t-out'), /InstanceId/);
+  await p.screenshot({ path: join(shots, 'lab-kit.png') });
   for (const l of [...ALL, { id: 'sandbox' }]) {
     await go(p, `#/lab/${l.id}`);
     for (const t of await p.$$('.tabs button')) { await t.click(); assert.doesNotMatch(await text(p, '#view'), /could not be drawn|undefined|\[object/, `${l.id} view`); }
@@ -86,9 +93,10 @@ async function everyLab() {
 }
 
 // Reads lessons like a visitor: runs every example, answers wrong and right, then goes on to the lab.
-async function lessons() {
+const lessons = (part) => async () => {
   const p = await open(1366, 820);
-  for (const l of LESSONS) {
+  const mine = LESSONS.filter((_, i) => i % 2 === part);
+  for (const l of mine) {
     await go(p, `#/learn/${l.id}`);
     const tries = l.parts.flatMap((x) => x.tries ?? []);
     for (const [i, t] of tries.entries()) {
@@ -99,10 +107,11 @@ async function lessons() {
     if (l.view) assert.doesNotMatch(await text(p, 'aside .view'), /could not be drawn|undefined|\[object/, `${l.id} diagram`);
     for (const [i, q] of l.quiz.entries()) for (const j of [(q.right + 1) % q.a.length, q.right]) await p.click(T(`lesson-answer-${i}-${j}`));
     assert.match(await text(p, '#onward'), /Lesson learned/, l.id);
-    if (['linux-files', 'k8s-service', 'git-first', 'start-devops'].includes(l.id)) { await p.evaluate(() => scrollTo(0, 500)); await p.screenshot({ path: join(shots, `lesson-${l.id}.png`) }); await p.screenshot({ path: join(shots, `lesson-${l.id}-full.png`), fullPage: true }); }
+    if (['linux-files', 'k8s-service', 'git-first', 'start-devops', 'aws-vpc', 'ci-first'].includes(l.id)) { await p.evaluate(() => scrollTo(0, 500)); await p.screenshot({ path: join(shots, `lesson-${l.id}.png`) }); await p.screenshot({ path: join(shots, `lesson-${l.id}-full.png`), fullPage: true }); }
   }
   await go(p, '#/progress');
-  assert.match(await text(p, '#app'), /Learned29 of 29/);
+  assert.ok((await text(p, '#app')).includes(`Learned${mine.length} of ${LESSONS.length}`));
+  if (part) return;
   await go(p, '#/learn/linux-files');
   await p.click(T('lesson-command-2'), { clickCount: 3 });
   await p.keyboard.type('ls /etc');
@@ -115,6 +124,97 @@ async function lessons() {
   await p.click(T('lesson-next-link'));
   await p.waitForSelector(T('terminal-input'));
   assert.match(await text(p, '.teach'), /Read the lesson: Files, directories and paths/);
+};
+
+// Goes through simulations step by step, with every option of every choice, and looks for anything that does not fit.
+async function simulate(p, size, scenes) {
+  for (const s of scenes) {
+    await go(p, `#/how/${s.id}`);
+    for (const c of s.choices) for (const [v] of [...c.options].reverse()) {
+      await p.click(T(`how-${c.id}-${v}`));
+      assert.ok(await p.$eval(T('how-next-button'), (e) => !e.offsetParent), 'first a guess, then the story');
+      assert.ok((await overflow(p)) <= 0, 'the question fits');
+      await p.click(T('how-watch-button'));
+      // The whole story runs inside the page, with a look at the picture after every step.
+      const bad = await p.evaluate(async () => {
+        const next = document.querySelector('#next');
+        const still = async () => { for (let y = -1; y !== scrollY;) { y = scrollY; await new Promise((r) => { setTimeout(r, 60); }); } };
+        for (let i = 1; !next.disabled; i++) {
+          if (i > 20) return 'the story does not end';
+          next.click();
+          if (innerWidth <= 700) await still();
+          const boxes = [...document.querySelectorAll('.place')].map((e) => e.getBoundingClientRect());
+          const hit = boxes.some((a, k) => boxes.some((b, m) => m > k && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1));
+          const cut = [...document.querySelectorAll('.place, .tell')].find((e) => e.scrollWidth > e.clientWidth + 1);
+          const seen = document.querySelector('.tell').getBoundingClientRect().top;
+          if (innerWidth <= 700 && !boxes.some((b) => b.top >= 0 && b.bottom <= seen)) return `step ${i}: the picture is covered`;
+          if (hit) return `step ${i}: places overlap`;
+          if (cut) return `step ${i}: text is cut off: ${cut.textContent.slice(0, 60)}`;
+          if (document.documentElement.scrollWidth > innerWidth) return `step ${i}: scrolls sideways`;
+        }
+        return '';
+      });
+      assert.equal(bad, '', `${s.id} ${c.id}=${v} at ${size}`);
+      assert.ok(await p.$('.tell.end-good, .tell.end-bad'), 'the ending is marked');
+    }
+    for (let i = 0; i < 2; i++) await p.click(T('how-back-button'));
+    await p.click(T('how-next-button'));
+    await new Promise((r) => { setTimeout(r, size === 'phone' ? 700 : 450); });
+    await p.screenshot({ path: join(shots, `how-${s.id}-${size}.png`) });
+  }
+}
+async function simulations() {
+  const p = await open(1366, 820);
+  await simulate(p, 'desktop', SCENES);
+  await go(p, '#/how/web');
+  for (const [g, says] of [[0, /^Your guess was right/], [2, /^You guessed: Timed out. The answer is: The page/]]) {
+    await p.click(T('how-fault-none'));
+    await p.click(T(`how-guess-${g}`));
+    while (!(await p.$eval(T('how-next-button'), (e) => e.disabled))) await p.click(T('how-next-button'));
+    assert.match(await text(p, '#verdict'), says);
+  }
+  await p.screenshot({ path: join(shots, 'how-verdict.png') });
+  await p.click(T('how-play-button'));
+  await p.waitForFunction(() => /^Step 2/.test(document.querySelector('#count').textContent), { timeout: 15000 });
+  await p.click(T('how-play-button'));
+  assert.equal(await text(p, T('how-play-button')), 'Play', 'Pause stops the simulation');
+  await p.click(T('how-lesson-link'));
+  await p.waitForSelector(T('lesson-scene-link'));
+  await p.click(T('lesson-scene-link'));
+  await p.waitForSelector(T('how-play-button'));
+}
+// Scrolling takes time, so three phones share the scenes.
+const simulationsPhone = (part) => async () => {
+  const p = await open(360, 760);
+  await p.setViewport({ width: 360, height: 760, isMobile: true, hasTouch: true });
+  await simulate(p, 'phone', SCENES.filter((_, i) => i % 3 === part));
+};
+
+// The home page: one open topic, a level filter that holds, and all incidents on request.
+async function homePage() {
+  const p = await open(1366, 820);
+  await go(p, '');
+  const seen = () => p.$$eval('.topic[open]', (a) => a.map((d) => d.dataset.topic).join(' '));
+  const incs = async () => (await p.$$('.incs li')).length;
+  assert.equal(await seen(), 'start');
+  assert.equal(await incs(), 3);
+  await p.click(T('home-all-incidents-button'));
+  assert.equal(await incs(), ALL.filter((l) => l.id.startsWith('inc-')).length);
+  await p.click(T('topic-aws'));
+  assert.equal(await seen(), 'start aws');
+  await p.click(T('level-advanced'));
+  const levels = await p.$$eval('.topic .labs span', (a) => a.map((x) => x.textContent.split(',')[0]));
+  assert.ok(levels.length > 0 && levels.every((x) => x === 'advanced'), levels.join());
+  await p.screenshot({ path: join(shots, 'home-advanced.png'), fullPage: true });
+  await p.click('.topic .labs a');
+  await p.waitForSelector('.lesson');
+  await p.goBack();
+  await p.waitForSelector('.topic');
+  assert.equal(await p.$eval(T('level-advanced'), (e) => e.getAttribute('aria-pressed')), 'true', 'the filter holds');
+  await p.click(T('level-all'));
+  for (const s of await p.$$('.topic:not([open]) summary')) await s.click();
+  assert.equal((await p.$$('.topic .labs a[href^="#/lab/"]')).length, ALL.filter((l) => !l.id.startsWith('inc-')).length, 'every lab can be found');
+  for (const x of SCENES) assert.ok(await p.$(T(`topic-how-${x.id}`)), x.id);
 }
 
 // The first visit on a phone: from the home page into the first lessons by touch.
@@ -137,11 +237,10 @@ async function firstVisit() {
 
 async function layouts(width, height, scheme) {
   const p = await open(width, height, scheme);
-  for (const [name, h] of [['home', ''], ['labv', '#/lab/k8s-service'], ['lesson', '#/learn/docker-run'], ['ref', '#/reference'], ['prog', '#/progress'], ['real', 'real.html']]) {
+  for (const [name, h] of [['home', ''], ['labv', '#/lab/k8s-service'], ['lesson', '#/learn/docker-run'], ['aws', '#/lab/aws-vpc'], ['kit', '#/learn/aws-vpc'], ['how', '#/how'], ['ref', '#/reference'], ['prog', '#/progress']]) {
     await go(p, h);
-    if (name === 'real') await p.waitForFunction(() => !/Checking/.test(document.querySelector('#status').textContent));
     assert.ok((await overflow(p)) <= 0, `${name} scrolls sideways at ${width}px`);
-    await p.screenshot({ path: join(shots, `${name}-${width}-${scheme}.png`), fullPage: name === 'home' });
+    await p.screenshot({ path: join(shots, `${name}-${width}-${scheme}.png`), fullPage: ['home', 'kit'].includes(name) });
   }
 }
 
@@ -207,6 +306,11 @@ async function reducedMotion() {
   await p.click(T('view-send-traffic-button'));
   await p.waitForFunction(() => /^8 of 8/.test(document.querySelector('.answer')?.textContent));
   assert.equal(await p.evaluate(() => document.getAnimations().length), 0, 'nothing moves in a lab');
+  await go(p, '#/how/cicd');
+  await p.screenshot({ path: join(shots, 'how-ask.png') });
+  await p.click(T('how-watch-button'));
+  for (let i = 0; i < 4; i++) await p.click(T('how-next-button'));
+  assert.equal(await p.evaluate(() => document.querySelector('.parcel') === null && document.getAnimations().length), 0, 'nothing moves in a simulation');
   await go(p, '#/learn/linux-files');
   await p.click(T('lesson-run-1'));
   assert.equal(await p.evaluate(() => document.getAnimations().length), 0, 'nothing moves in a lesson');
@@ -251,35 +355,18 @@ async function flooded() {
   }
 }
 
-// Real Mode in the page itself. Skipped, and reported as skipped, when Docker or the image is missing.
-async function realMode() {
-  const p = await open(1366, 820);
-  await go(p, 'real.html');
-  await p.waitForFunction(() => !/Checking/.test(document.querySelector('#status').textContent));
-  if (!(await p.$('#status.ready'))) return 'skipped: ' + (await text(p, '#status'));
-  await p.click(T('real-start-json-logs'));
-  await p.waitForFunction(() => /real:~/.test(document.querySelector('#xterm').textContent), { timeout: 20000 });
-  await p.click(T('real-check-button'));
-  await p.waitForSelector('#result.fail');
-  await p.click('#xterm');
-  await p.keyboard.type("jq -r 'select(.ms > 1000) | .route' app.jsonl | sort -u > slow.txt; jq -s 'map(select(.status == 500)) | length' app.jsonl > errors.txt; echo fin''ished\n");
-  await p.waitForFunction(() => /finished/.test(document.querySelector('#xterm').textContent), { timeout: 20000 });
-  await p.screenshot({ path: join(shots, 'real-session.png') });
-  const cut = await p.evaluate(() => {
-    const edge = document.querySelector('.xterm-screen').getBoundingClientRect().right;
-    const r = document.createRange();
-    return Math.max(...[...document.querySelectorAll('.xterm-rows > div')].map((d) => { r.selectNodeContents(d); return r.getBoundingClientRect().right - edge; }));
-  });
-  assert.ok(cut < 1, `terminal text is cut off by ${cut}px`);
-  await p.click(T('real-check-button'));
-  await p.waitForSelector('#result.pass');
-  await p.click(T('real-leave-button'));
-  return '';
-}
-
-const jobs = { lessons, firstVisit, realMode, motionAndSound, touch, loadAndTraffic, reducedMotion, flooded, solveByTyping, incident, everyLab, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
-const res = await Promise.allSettled(Object.values(jobs).map((f) => f()));
-res.forEach((r, i) => { console.log(`${r.status === 'fulfilled' ? 'ok  ' : 'FAIL'} ${Object.keys(jobs)[i]}${r.value ? ` (${r.value})` : ''}${r.reason ? `\n${r.reason.stack}` : ''}`); });
+const all = { lessons1: lessons(0), lessons2: lessons(1), simulations, simsPhone1: simulationsPhone(0), simsPhone2: simulationsPhone(1), simsPhone3: simulationsPhone(2), everyLab, homePage, firstVisit, motionAndSound, touch, loadAndTraffic, reducedMotion, flooded, solveByTyping, incident, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
+// Names after the command run only those parts.
+const names = process.argv.slice(2);
+const jobs = Object.fromEntries(Object.entries(all).filter(([n]) => !names.length || names.includes(n)));
+const took = {};
+const res = [];
+// A few parts at a time, the long ones first: too many pages at once slow each other down until they time out.
+const queue = Object.entries(jobs).entries();
+await Promise.all(Array.from({ length: Math.max(2, Math.min(6, Math.floor(availableParallelism() / 2))) }, async () => {
+  for (const [i, [n, f]] of queue) { const t = Date.now(); [res[i]] = await Promise.allSettled([f()]); took[n] = `${((Date.now() - t) / 1000).toFixed(0)} s`; }
+}));
+res.forEach((r, i) => { console.log(`${r.status === 'fulfilled' ? 'ok  ' : 'FAIL'} ${Object.keys(jobs)[i]} (${took[Object.keys(jobs)[i]]})${r.reason ? `\n${r.reason.stack}` : ''}`); });
 if (problems.length) console.log('Console problems:\n' + [...new Set(problems)].join('\n'));
 console.log(`Screenshots: ${shots}`);
 await browser.close();

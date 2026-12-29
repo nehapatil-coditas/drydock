@@ -1,7 +1,7 @@
 // HCL parsing, plan and apply against a simulated AWS account, with real state semantics: drift, replace, import, moved.
 import { getopt } from './shell.js';
 import { CmdError } from './vfs.js';
-import { hash, table } from './util.js';
+import { hash } from './util.js';
 
 const fail = (m, code = 1) => { const e = new CmdError(m, code); e.raw = true; throw e; };
 const tfErr = (title, detail = '') => fail(`Error: ${title}${detail ? `\n\n${detail}` : ''}`);
@@ -220,7 +220,7 @@ export function plan(w, dir, { f = {}, all = {}, destroy = false } = {}) {
   const drift = [];
   for (const [from, to] of cfg.moved) for (const x of state) if (x.addr === from && !state.some((y) => y.addr === to)) { x.addr = to; x.moved = from; }
   for (const x of [...state]) {
-    const real = w.cloud[x.id];
+    const real = w.cloud[x.id]?.state === 'terminated' ? undefined : w.cloud[x.id];
     if (!real) { drift.push(`${x.addr} has been deleted outside of Terraform`); state.splice(state.indexOf(x), 1); continue; }
     if (!eq(x.attrs, real.attrs)) { drift.push(`${x.addr} has changed outside of Terraform`); x.attrs = structuredClone(real.attrs); }
   }
@@ -386,18 +386,6 @@ export const terraform = {
       case 'workspace': return '* default';
       default: return 'Modelled here: init fmt validate plan apply destroy output show state import force-unlock refresh';
     }
-  },
-  aws({ w, args }) {
-    const [svc, cmd] = args;
-    const of = (t) => Object.entries(w.cloud).filter(([, x]) => x.type === t);
-    const name = (x) => x.attrs.tags?.Name ?? x.attrs.name ?? '';
-    if (svc === 'ec2' && cmd === 'describe-instances') return table([['InstanceId', 'Type', 'AMI', 'Tags'], ...of('aws_instance').map(([id, x]) => [id, x.attrs.instance_type, x.attrs.ami, JSON.stringify(x.attrs.tags ?? {})])]);
-    if (svc === 'ec2' && cmd === 'describe-security-groups') return table([['GroupId', 'Name', 'Ingress'], ...of('aws_security_group').map(([id, x]) => [id, x.attrs.name, (x.attrs.ingress ?? []).map((i) => `${i.from_port}-${i.to_port} from ${(i.cidr_blocks ?? []).join('/')}`).join('; ')])]);
-    if (svc === 'ec2' && cmd === 'describe-vpcs') return table([['VpcId', 'Cidr', 'Name'], ...of('aws_vpc').map(([id, x]) => [id, x.attrs.cidr_block, name(x)])]);
-    if (svc === 's3' && cmd === 'ls') return of('aws_s3_bucket').map(([id]) => `2027-01-04 09:00:00 ${id}`).join('\n');
-    if (svc === 'rds') return table([['Identifier', 'Class', 'Engine'], ...of('aws_db_instance').map(([id, x]) => [id, x.attrs.instance_class, x.attrs.engine])]);
-    if (svc === 'sts') return JSON.stringify({ Account: '000000000000', Arn: 'arn:aws:iam::000000000000:user/drydock' }, null, 2);
-    return fail('Modelled here: aws ec2 describe-instances | describe-security-groups | describe-vpcs, aws s3 ls, aws rds describe-db-instances, aws sts get-caller-identity');
   },
 };
 const showRes = (x) => `# ${x.addr}:\nresource "${x.type}" "${x.addr.split('.')[1].replace(/\[.*/, '')}" {\n${Object.entries({ ...x.attrs, ...x.computed, id: x.id }).map(([k, v]) => `    ${k} = ${k === 'password' ? '(sensitive value)' : val(v)}`).join('\n')}\n}`;

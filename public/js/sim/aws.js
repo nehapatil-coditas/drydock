@@ -1,0 +1,627 @@
+// A small AWS account behind the real command line syntax. Resources live in w.cloud, which Terraform shares.
+// attrs holds what Terraform compares. Everything else on an entry is run time state.
+import { CmdError, basename } from './vfs.js';
+import { hash, table } from './util.js';
+import { runHandler } from './lambda.js';
+
+export const REGION = 'eu-west-1';
+const ACCOUNT = '000000000000';
+export const MY_IP = '198.51.100.7';
+
+const raise = (m, code) => { const e = new CmdError(m, code); e.raw = true; throw e; };
+const usage = (m) => raise(`aws: error: ${m}`, 252);
+const err = (code, op, msg) => raise(`An error occurred (${code}) when calling the ${op} operation: ${msg}`, 254);
+const json = (x) => JSON.stringify(x, null, 4);
+const list = (w, type) => Object.entries(w.cloud).filter(([, x]) => x.type === type);
+const get = (w, id, type) => (Object.hasOwn(w.cloud, id) && w.cloud[id].type === type ? w.cloud[id] : null);
+const nameOf = (x) => x.attrs.tags?.Name ?? x.attrs.name ?? '';
+const pascal = (s) => s.split('-').map((p) => (p[0] ?? '').toUpperCase() + p.slice(1)).join('');
+const one = (o, k) => (Array.isArray(o[k]) ? o[k][0] : undefined);
+const newId = (w, prefix) => `${prefix}-0${w.id('aws', 12)}`;
+const wild = (pattern, s, flags = '') => new RegExp(`^${String(pattern).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[\\s\\S]*').replace(/\?/g, '.')}$`, flags).test(s);
+
+// ---- IAM --------------------------------------------------------------------------------------
+
+const allow = (Action, Resource = '*') => ({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action, Resource }] });
+const MANAGED = {
+  AdministratorAccess: allow('*'),
+  ReadOnlyAccess: allow(['s3:Get*', 's3:List*', 'ec2:Describe*', 'iam:Get*', 'iam:List*', 'lambda:Get*', 'lambda:List*', 'rds:Describe*', 'autoscaling:Describe*', 'elasticloadbalancing:Describe*', 'logs:Get*', 'logs:FilterLogEvents']),
+  AmazonS3ReadOnlyAccess: allow(['s3:Get*', 's3:List*']),
+  AmazonS3FullAccess: allow('s3:*'),
+  'service-role/AWSLambdaBasicExecutionRole': allow(['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents']),
+};
+const arr = (x) => (Array.isArray(x) ? x : x == null ? [] : [x]);
+const everyone = (p) => p === '*' || arr(p?.AWS).includes('*');
+
+// An explicit Deny wins, then an Allow is needed. Everything else is refused.
+export function decide(docs, action, resource, who) {
+  let ok = false;
+  for (const s of docs.flatMap((d) => arr(d.Statement))) {
+    if (who && !who(s.Principal)) continue;
+    if (!arr(s.Action).some((a) => wild(a, action, 'i')) || !arr(s.Resource).some((r) => wild(r, resource))) continue;
+    if (s.Effect === 'Deny') return 'deny';
+    ok = true;
+  }
+  return ok ? 'allow' : 'none';
+}
+const docsOf = (p) => [...Object.values(p.inline ?? {}), ...(p.managed ?? []).map((m) => MANAGED[m])];
+export const can = (w, principal, action, resource = '*') => { const p = w.cloud[principal]; return !!p && decide(docsOf(p), action, resource) === 'allow'; };
+
+function check(w, ctx, action, resource, op) {
+  if (!ctx.who) return;
+  const verdict = decide(docsOf(w.cloud[`user/${ctx.who}`]), action, resource);
+  if (verdict !== 'allow') err('AccessDenied', op, `User: arn:aws:iam::${ACCOUNT}:user/${ctx.who} is not authorized to perform: ${action} on resource: "${resource}" ${verdict === 'deny' ? 'with an explicit deny in an identity-based policy' : `because no identity-based policy allows the ${action} action`}`);
+}
+
+function document(w, value, op, kind) {
+  const text = fileArg(w, value);
+  const bad = (m, code = 'MalformedPolicyDocument') => err(kind === 'bucket' ? 'MalformedPolicy' : code, op, m);
+  let d;
+  try { d = JSON.parse(text); } catch { bad(kind === 'bucket' ? 'Policies must be valid JSON and the first byte must be \'{\'' : 'Syntax errors in policy.'); }
+  const st = arr(d?.Statement);
+  if (!st.length) bad('Syntax errors in policy: a Statement is required.');
+  for (const s of st) {
+    if (!s || typeof s !== 'object' || !['Allow', 'Deny'].includes(s.Effect)) bad('Syntax errors in policy: Effect must be Allow or Deny.');
+    if (s.Condition || s.NotAction || s.NotResource || s.NotPrincipal) bad('Condition, NotAction, NotResource and NotPrincipal are not modelled in this simulator.');
+    if (!arr(s.Action).length || arr(s.Action).some((a) => typeof a !== 'string' || (a !== '*' && !/^[\w-]+:[\w*?]+$/.test(a)))) bad('Actions/Conditions must be prefaced by a vendor, e.g., iam, sdb, ec2, etc.');
+    if (kind === 'trust') { if (!s.Principal) bad('A trust policy needs a Principal.'); continue; }
+    if (!arr(s.Resource).length) bad('Policy statement must contain resources.');
+    for (const r of arr(s.Resource)) if (typeof r !== 'string' || (r !== '*' && !r.startsWith('arn:'))) bad(`Resource ${r} must be in ARN format or "*".`);
+    if (kind === 'bucket' && !s.Principal) bad('Missing required field Principal');
+    if (kind === 'identity' && s.Principal) bad('Policy document should not specify a principal.');
+  }
+  return d;
+}
+
+function fileArg(w, v) {
+  const m = /^fileb?:\/\/(.+)$/.exec(v ?? '');
+  if (!m) return v ?? '';
+  try { return w.fs.read(w.path(m[1])); } catch { return usage(`Error parsing parameter: Unable to load paramfile ${v}: No such file or directory: '${m[1]}'`); }
+}
+const principal = (w, kind, name, op) => get(w, `${kind}/${name}`, `aws_iam_${kind}`) ?? err('NoSuchEntity', op, `The ${kind} with name ${name} cannot be found.`);
+const managedName = (arn, op) => { const n = /^arn:aws:iam::aws:policy\/(.+)$/.exec(arn ?? '')?.[1]; if (!n || !Object.hasOwn(MANAGED, n)) err('NoSuchEntity', op, `Policy ${arn} does not exist or is not attachable. Modelled here: ${Object.keys(MANAGED).join(', ')}`); return n; };
+
+const IAM = {
+  'create-user': { need: ['user-name'], run: (w, o, op) => { const n = one(o, 'user-name'); if (w.cloud[`user/${n}`]) err('EntityAlreadyExists', op, `User with name ${n} already exists.`); w.cloud[`user/${n}`] = { type: 'aws_iam_user', attrs: { name: n }, inline: {}, managed: [] }; return json({ User: { UserName: n, Arn: `arn:aws:iam::${ACCOUNT}:user/${n}` } }); } },
+  'delete-user': { need: ['user-name'], run: (w, o, op) => { const n = one(o, 'user-name'); const u = principal(w, 'user', n, op); if (docsOf(u).length) err('DeleteConflict', op, 'Cannot delete entity, must detach all policies first.'); delete w.cloud[`user/${n}`]; } },
+  'create-role': { need: ['role-name', 'assume-role-policy-document'], run: (w, o, op) => { const n = one(o, 'role-name'); if (w.cloud[`role/${n}`]) err('EntityAlreadyExists', op, `Role with name ${n} already exists.`); w.cloud[`role/${n}`] = { type: 'aws_iam_role', attrs: { name: n }, trust: document(w, one(o, 'assume-role-policy-document'), op, 'trust'), inline: {}, managed: [] }; return json({ Role: { RoleName: n, Arn: `arn:aws:iam::${ACCOUNT}:role/${n}` } }); } },
+  'list-users': { run: (w) => table([['UserName', 'Arn'], ...list(w, 'aws_iam_user').map(([id, x]) => [x.attrs.name, `arn:aws:iam::${ACCOUNT}:${id}`])]) },
+  'list-roles': { run: (w) => table([['RoleName', 'Arn'], ...list(w, 'aws_iam_role').map(([id, x]) => [x.attrs.name, `arn:aws:iam::${ACCOUNT}:${id}`])]) },
+};
+for (const k of ['user', 'role']) {
+  const need = [`${k}-name`];
+  const who = (w, o, op) => principal(w, k, one(o, `${k}-name`), op);
+  Object.assign(IAM, {
+    [`put-${k}-policy`]: { need: [...need, 'policy-name', 'policy-document'], run: (w, o, op) => { const p = who(w, o, op); (p.inline ??= {})[one(o, 'policy-name')] = document(w, one(o, 'policy-document'), op, 'identity'); } },
+    [`get-${k}-policy`]: { need: [...need, 'policy-name'], run: (w, o, op) => { const n = one(o, 'policy-name'); const p = who(w, o, op); return json({ PolicyName: n, PolicyDocument: (Object.hasOwn(p.inline ?? {}, n) && p.inline[n]) || err('NoSuchEntity', op, `The ${k} policy with name ${n} cannot be found.`) }); } },
+    [`delete-${k}-policy`]: { need: [...need, 'policy-name'], run: (w, o, op) => { const n = one(o, 'policy-name'); const p = who(w, o, op); if (!Object.hasOwn(p.inline ?? {}, n)) err('NoSuchEntity', op, `The ${k} policy with name ${n} cannot be found.`); delete p.inline[n]; } },
+    [`list-${k}-policies`]: { need, run: (w, o, op) => json({ PolicyNames: Object.keys(who(w, o, op).inline ?? {}) }) },
+    [`attach-${k}-policy`]: { need: [...need, 'policy-arn'], run: (w, o, op) => { const p = who(w, o, op); const n = managedName(one(o, 'policy-arn'), op); p.managed = [...new Set([...(p.managed ?? []), n])]; } },
+    [`detach-${k}-policy`]: { need: [...need, 'policy-arn'], run: (w, o, op) => { const p = who(w, o, op); const n = managedName(one(o, 'policy-arn'), op); if (!p.managed?.includes(n)) err('NoSuchEntity', op, `Policy ${one(o, 'policy-arn')} was not found.`); p.managed = p.managed.filter((x) => x !== n); } },
+    [`list-attached-${k}-policies`]: { need, run: (w, o, op) => table([['PolicyName', 'PolicyArn'], ...(who(w, o, op).managed ?? []).map((n) => [n.split('/').pop(), `arn:aws:iam::aws:policy/${n}`])]) },
+  });
+}
+
+// ---- S3 ---------------------------------------------------------------------------------------
+
+const BLOCKS = ['BlockPublicAcls', 'IgnorePublicAcls', 'BlockPublicPolicy', 'RestrictPublicBuckets'];
+const bucketOf = (w, name, op) => get(w, name, 'aws_s3_bucket') ?? err('NoSuchBucket', op, `The specified bucket does not exist: ${name}`);
+const blocks = (b) => b.bpa ?? Object.fromEntries(BLOCKS.map((k) => [k, true]));
+const versioned = (w, name) => w.cloud[name].versioning === 'Enabled' || arr(w.cloud[`${name}/versioning`]?.attrs.versioning_configuration)[0]?.status === 'Enabled';
+const latest = (b, key) => { const v = Object.hasOwn(b.objects ?? {}, key) ? b.objects[key][0] : null; return v && !v.del ? v : null; };
+export const s3Keys = (b) => Object.keys(b.objects ?? {}).filter((k) => latest(b, k)).sort();
+export const s3Read = (w, bucket, key) => { const b = get(w, bucket, 'aws_s3_bucket'); return b ? latest(b, key)?.c ?? null : null; };
+// Can anyone on the internet read this object?
+export function isPublic(w, bucket, key = '') {
+  const b = get(w, bucket, 'aws_s3_bucket');
+  return !!b?.policy && !blocks(b).RestrictPublicBuckets && decide([b.policy], 's3:GetObject', `arn:aws:s3:::${bucket}/${key}`, everyone) === 'allow';
+}
+export function s3Put(w, bucket, key, c) {
+  const b = w.cloud[bucket];
+  const old = Object.hasOwn((b.objects ??= {}), key) ? b.objects[key] : [];
+  b.objects[key] = [{ v: versioned(w, bucket) ? w.id('version', 16) : 'null', c, at: w.tick }, ...(versioned(w, bucket) ? old : old.filter((x) => x.v !== 'null'))];
+}
+function s3Delete(w, bucket, key) {
+  const b = w.cloud[bucket];
+  if (!Object.hasOwn(b.objects ?? {}, key)) return;
+  if (versioned(w, bucket)) b.objects[key].unshift({ v: w.id('marker', 16), del: true, at: w.tick });
+  else delete b.objects[key];
+}
+const uri = (s) => { const m = /^s3:\/\/([^/]*)\/?(.*)$/.exec(s ?? ''); return m ? { bucket: m[1], key: m[2] } : null; };
+const s3Arn = (b, k) => `arn:aws:s3:::${b}${k == null ? '' : `/${k}`}`;
+const stamp = (w, tick) => new Date(Date.UTC(2027, 0, 4, 9, 0, 0) + tick * 20000).toISOString().slice(0, 19).replace('T', ' ');
+const local = (w, p) => { const a = w.path(p); return a.startsWith(`${w.cwd}/`) ? `./${a.slice(w.cwd.length + 1)}` : a; };
+
+function s3(w, cmd, o, ctx) {
+  const [a, b] = o._;
+  const A = uri(a);
+  const B = uri(b);
+  const read = (u) => { bucketOf(w, u.bucket, 'GetObject'); check(w, ctx, 's3:GetObject', s3Arn(u.bucket, u.key), 'GetObject'); return latest(w.cloud[u.bucket], u.key)?.c ?? err('404', 'HeadObject', `Key "${u.key}" does not exist`); };
+  const put = (u, c) => { bucketOf(w, u.bucket, 'PutObject'); check(w, ctx, 's3:PutObject', s3Arn(u.bucket, u.key), 'PutObject'); s3Put(w, u.bucket, u.key, c); };
+  const del = (u) => { bucketOf(w, u.bucket, 'DeleteObject'); check(w, ctx, 's3:DeleteObject', s3Arn(u.bucket, u.key), 'DeleteObject'); s3Delete(w, u.bucket, u.key); };
+  const keys = (u) => { const x = bucketOf(w, u.bucket, 'ListObjectsV2'); check(w, ctx, 's3:ListBucket', s3Arn(u.bucket), 'ListObjectsV2'); return s3Keys(x).filter((k) => k.startsWith(u.key)); };
+  const under = (p) => { const root = w.path(p); if (!w.fs.isDir(root)) raise(`The user-provided path ${p} does not exist.`, 255); return w.fs.walk(root).filter((f) => w.fs.get(f).t === 'f').map((f) => [f, f.slice(root === '/' ? 1 : root.length + 1)]); };
+  const dirKey = (u) => (u.key && !u.key.endsWith('/') ? `${u.key}/` : u.key);
+  const save = (p, c) => { w.fs.mkdirp(p.slice(0, p.lastIndexOf('/')) || '/', w.user); w.fs.write(p, c); };
+  switch (cmd) {
+    case 'ls': {
+      if (!a) { check(w, ctx, 's3:ListAllMyBuckets', '*', 'ListBuckets'); return list(w, 'aws_s3_bucket').map(([id, x]) => `${stamp(w, x.at ?? 0)} ${id}`).join('\n'); }
+      const u = A ?? { bucket: a.split('/')[0], key: a.split('/').slice(1).join('/') };
+      const all = keys(u);
+      const at = u.key.lastIndexOf('/') + 1;
+      const rows = [];
+      const pre = new Set();
+      for (const k of all) {
+        const rest = k.slice(at);
+        if (!o.recursive && rest.includes('/')) { pre.add(rest.slice(0, rest.indexOf('/') + 1)); continue; }
+        const x = latest(w.cloud[u.bucket], k);
+        rows.push(`${stamp(w, x.at ?? 0)} ${String(x.c.length).padStart(10)} ${o.recursive ? k : rest}`);
+      }
+      if (!all.length && u.key) return { out: '', err: '', code: 1 };
+      return [...[...pre].map((p) => `${' '.repeat(27)}PRE ${p}`), ...rows].join('\n');
+    }
+    case 'mb': {
+      if (!A?.bucket) usage('usage: aws s3 mb s3://BUCKET');
+      if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(A.bucket)) raise(`make_bucket failed: s3://${A.bucket} Parameter validation failed: Invalid bucket name "${A.bucket}": use 3 to 63 lowercase letters, numbers, dots and hyphens`, 255);
+      check(w, ctx, 's3:CreateBucket', s3Arn(A.bucket), 'CreateBucket');
+      if (w.cloud[A.bucket]) raise(`make_bucket failed: s3://${A.bucket} An error occurred (BucketAlreadyOwnedByYou) when calling the CreateBucket operation: Your previous request to create the named bucket succeeded and you already own it.`, 1);
+      w.cloud[A.bucket] = { type: 'aws_s3_bucket', attrs: { bucket: A.bucket }, objects: {}, at: w.tick };
+      return `make_bucket: ${A.bucket}`;
+    }
+    case 'rb': {
+      if (!A?.bucket) usage('usage: aws s3 rb s3://BUCKET [--force]');
+      const x = bucketOf(w, A.bucket, 'DeleteBucket');
+      check(w, ctx, 's3:DeleteBucket', s3Arn(A.bucket), 'DeleteBucket');
+      if (o.force) for (const k of s3Keys(x)) s3Delete(w, A.bucket, k);
+      if (Object.keys(x.objects ?? {}).length) raise(`remove_bucket failed: s3://${A.bucket} An error occurred (BucketNotEmpty) when calling the DeleteBucket operation: The bucket you tried to delete is not empty${versioned(w, A.bucket) ? '. You must delete all versions in the bucket.' : ''}`, 1);
+      delete w.cloud[A.bucket];
+      return `remove_bucket: ${A.bucket}`;
+    }
+    case 'cp': case 'mv': {
+      if (!a || !b || (!A && !B)) usage('usage: aws s3 cp <LocalPath> <S3Uri> or <S3Uri> <LocalPath> or <S3Uri> <S3Uri>');
+      if (o.recursive) {
+        if (A && B) usage('Recursive copies between buckets are not modelled here.');
+        if (B) return under(a).map(([f, rel]) => { put({ bucket: B.bucket, key: dirKey(B) + rel }, w.fs.read(f)); if (cmd === 'mv') w.fs.remove(f); return `upload: ${local(w, f)} to s3://${B.bucket}/${dirKey(B)}${rel}`; }).join('\n');
+        return keys(A).map((k) => { const to = w.path(`${b}/${k.slice(dirKey(A).length)}`); save(to, read({ ...A, key: k })); if (cmd === 'mv') del({ ...A, key: k }); return `download: s3://${A.bucket}/${k} to ${local(w, to)}`; }).join('\n');
+      }
+      const text = A ? read(A) : w.fs.isDir(w.path(a)) ? raise(`upload failed: ${a} is a directory. Use --recursive.`, 1) : w.fs.read(w.path(a));
+      const verb = A ? (B ? 'copy' : 'download') : 'upload';
+      const from = A ? `s3://${A.bucket}/${A.key}` : local(w, a);
+      const file = basename(A ? A.key : w.path(a));
+      let to;
+      if (B) { const key = !B.key || B.key.endsWith('/') ? B.key + file : B.key; put({ bucket: B.bucket, key }, text); to = `s3://${B.bucket}/${key}`; }
+      else if (b === '-') return text;
+      else { let p = w.path(b); if (w.fs.isDir(p)) p = w.path(`${b}/${file}`); w.fs.write(p, text); to = local(w, p); }
+      if (cmd === 'mv') { if (A) del(A); else w.fs.remove(w.path(a)); }
+      return `${cmd === 'mv' ? 'move' : verb}: ${from} to ${to}`;
+    }
+    case 'sync': {
+      if (!a || !b || !A === !B) usage('Modelled here: aws s3 sync <LocalPath> <S3Uri> and aws s3 sync <S3Uri> <LocalPath>');
+      if (A) return keys(A).flatMap((k) => { const to = w.path(`${b}/${k.slice(dirKey(A).length)}`); const c = read({ ...A, key: k }); if (w.fs.get(to)?.c === c) return []; save(to, c); return [`download: s3://${A.bucket}/${k} to ${local(w, to)}`]; }).join('\n');
+      const have = keys({ bucket: B.bucket, key: dirKey(B) });
+      const files = under(a);
+      const out = files.flatMap(([f, rel]) => { const key = dirKey(B) + rel; const c = w.fs.read(f); if (latest(w.cloud[B.bucket], key)?.c === c) return []; put({ bucket: B.bucket, key }, c); return [`upload: ${local(w, f)} to s3://${B.bucket}/${key}`]; });
+      if (o.delete) for (const k of have) if (!files.some(([, rel]) => dirKey(B) + rel === k)) { del({ ...B, key: k }); out.push(`delete: s3://${B.bucket}/${k}`); }
+      return out.join('\n');
+    }
+    case 'rm': {
+      if (!A?.bucket || (!A.key && !o.recursive)) usage('usage: aws s3 rm <S3Uri> [--recursive]');
+      return (o.recursive ? keys(A) : [A.key]).map((k) => { del({ ...A, key: k }); return `delete: s3://${A.bucket}/${k}`; }).join('\n');
+    }
+    case 'presign': {
+      if (!A?.key) usage('usage: aws s3 presign <S3Uri> [--expires-in SECONDS]');
+      bucketOf(w, A.bucket, 'GetObject');
+      return `https://${A.bucket}.s3.${REGION}.amazonaws.com/${A.key}?X-Amz-Expires=${one(o, 'expires-in') ?? 3600}&X-Amz-Signature=${sign(A.bucket, A.key)}`;
+    }
+    default: return usage('Modelled here: aws s3 ls, mb, rb, cp, mv, sync, rm, presign');
+  }
+}
+const sign = (b, k) => hash(`presigned ${b}/${k}`).slice(0, 32);
+
+const S3API = {
+  'put-bucket-versioning': { need: ['bucket', 'versioning-configuration'], run: (w, o, op) => { const s = /Status"?\s*[=:]\s*"?(Enabled|Suspended)/.exec(one(o, 'versioning-configuration'))?.[1]; const b = bucketOf(w, one(o, 'bucket'), op); if (!s) err('IllegalVersioningConfigurationException', op, 'The Versioning element must be specified, as in Status=Enabled'); b.versioning = s; } },
+  'get-bucket-versioning': { need: ['bucket'], run: (w, o, op) => { bucketOf(w, one(o, 'bucket'), op); return versioned(w, one(o, 'bucket')) ? json({ Status: 'Enabled' }) : ''; } },
+  'list-object-versions': { need: ['bucket'], opt: ['prefix'], run: (w, o, op) => { const b = bucketOf(w, one(o, 'bucket'), op); return table([['Key', 'VersionId', 'IsLatest', 'Kind'], ...Object.entries(b.objects ?? {}).filter(([k]) => k.startsWith(one(o, 'prefix') ?? '')).flatMap(([k, vs]) => vs.map((v, i) => [k, v.v, i === 0, v.del ? 'DeleteMarker' : `${v.c.length} bytes`]))]); } },
+  'get-object': { need: ['bucket', 'key'], opt: ['version-id'], free: 1, run: (w, o, op, ctx) => {
+    const [bucket, key] = [one(o, 'bucket'), one(o, 'key')];
+    const b = bucketOf(w, bucket, op);
+    check(w, ctx, 's3:GetObject', s3Arn(bucket, key), op);
+    const v = o['version-id'] ? (b.objects?.[key] ?? []).find((x) => x.v === one(o, 'version-id')) ?? err('NoSuchVersion', op, 'The specified version does not exist.') : latest(b, key) ?? err('NoSuchKey', op, 'The specified key does not exist.');
+    if (v.del) err('MethodNotAllowed', op, 'The specified method is not allowed against this resource.');
+    w.fs.write(w.path(o._[0] ?? usage('the following arguments are required: outfile')), v.c);
+    return json({ ContentLength: v.c.length, VersionId: v.v });
+  } },
+  'delete-object': { need: ['bucket', 'key'], opt: ['version-id'], run: (w, o, op, ctx) => {
+    const [bucket, key, id] = [one(o, 'bucket'), one(o, 'key'), one(o, 'version-id')];
+    const b = bucketOf(w, bucket, op);
+    check(w, ctx, id ? 's3:DeleteObjectVersion' : 's3:DeleteObject', s3Arn(bucket, key), op);
+    if (!id) { s3Delete(w, bucket, key); return versioned(w, bucket) ? json({ DeleteMarker: true }) : ''; }
+    const vs = b.objects?.[key] ?? [];
+    const hit = vs.find((x) => x.v === id) ?? err('NoSuchVersion', op, 'The specified version does not exist.');
+    b.objects[key] = vs.filter((x) => x !== hit);
+    if (!b.objects[key].length) delete b.objects[key];
+    return json({ ...(hit.del ? { DeleteMarker: true } : {}), VersionId: id });
+  } },
+  'get-public-access-block': { need: ['bucket'], run: (w, o, op) => json({ PublicAccessBlockConfiguration: blocks(bucketOf(w, one(o, 'bucket'), op)) }) },
+  'put-public-access-block': { need: ['bucket', 'public-access-block-configuration'], run: (w, o, op) => {
+    const b = bucketOf(w, one(o, 'bucket'), op);
+    const text = o['public-access-block-configuration'].join(',');
+    b.bpa = Object.fromEntries(BLOCKS.map((k) => [k, new RegExp(`${k}"?\\s*[=:]\\s*true`, 'i').test(text)]));
+  } },
+  'put-bucket-policy': { need: ['bucket', 'policy'], run: (w, o, op) => {
+    const b = bucketOf(w, one(o, 'bucket'), op);
+    const d = document(w, one(o, 'policy'), op, 'bucket');
+    for (const s of arr(d.Statement)) for (const r of arr(s.Resource)) if (!wild(`${s3Arn(one(o, 'bucket'))}*`, r)) err('MalformedPolicy', op, 'Policy has invalid resource');
+    if (blocks(b).BlockPublicPolicy && arr(d.Statement).some((s) => s.Effect === 'Allow' && everyone(s.Principal))) err('AccessDenied', op, `User: arn:aws:iam::${ACCOUNT}:user/drydock is not authorized to perform: s3:PutBucketPolicy on resource: "${s3Arn(one(o, 'bucket'))}" because public policies are prevented by the BlockPublicPolicy setting in S3 Block Public Access.`);
+    b.policy = d;
+  } },
+  'get-bucket-policy': { need: ['bucket'], run: (w, o, op) => json(bucketOf(w, one(o, 'bucket'), op).policy ?? err('NoSuchBucketPolicy', op, 'The bucket policy does not exist')) },
+  'delete-bucket-policy': { need: ['bucket'], run: (w, o, op) => { delete bucketOf(w, one(o, 'bucket'), op).policy; } },
+};
+
+// ---- EC2 and networking -----------------------------------------------------------------------
+
+const ip = (s) => s.split('.').reduce((n, p) => n * 256 + Number(p), 0);
+const isCidr = (s) => { const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/.exec(s ?? ''); return !!m && m.slice(1, 5).every((x) => Number(x) < 256) && Number(m[5]) <= 32; };
+export const inCidr = (addr, cidr) => { if (!isCidr(cidr)) return false; const [net, bits] = cidr.split('/'); const size = 2 ** (32 - Number(bits)); return Math.floor(ip(addr) / size) === Math.floor(ip(net) / size); };
+const ruleOpen = (r, port, src) => (r.protocol === '-1' || (r.protocol === 'tcp' && port >= r.from_port && port <= r.to_port)) && ((src.ip && arr(r.cidr_blocks).some((c) => inCidr(src.ip, c))) || arr(r.security_groups).some((g) => arr(src.groups).includes(g)));
+export const sgAllows = (w, groups, port, src) => arr(groups).some((g) => arr(get(w, g, 'aws_security_group')?.attrs.ingress).some((r) => ruleOpen(r, port, src)));
+
+export function routeTable(w, subnet) {
+  const vpc = w.cloud[subnet]?.attrs.vpc_id;
+  const all = list(w, 'aws_route_table').filter(([, t]) => t.attrs.vpc_id === vpc);
+  return (all.find(([, t]) => arr(t.subnets).includes(subnet)) ?? all.find(([, t]) => t.main))?.[1] ?? null;
+}
+export const isPublicSubnet = (w, subnet) => !!routeTable(w, subnet)?.routes.some((r) => r.cidr === '0.0.0.0/0' && get(w, r.to, 'aws_internet_gateway')?.attrs.vpc_id === w.cloud[subnet].attrs.vpc_id);
+
+function addVpc(w, cidr, tags = {}) {
+  const id = newId(w, 'vpc');
+  w.cloud[id] = { type: 'aws_vpc', attrs: { cidr_block: cidr, ...(Object.keys(tags).length ? { tags } : {}) } };
+  w.cloud[newId(w, 'rtb')] = { type: 'aws_route_table', attrs: { vpc_id: id }, main: true, routes: [{ cidr, to: 'local' }], subnets: [] };
+  return id;
+}
+// Every new account has a default VPC. It is created when something first needs it.
+function defaultSubnet(w) {
+  const vpc = list(w, 'aws_vpc').find(([, x]) => x.isDefault)?.[0];
+  if (vpc) return list(w, 'aws_subnet').find(([, x]) => x.attrs.vpc_id === vpc)[0];
+  const id = addVpc(w, '172.31.0.0/16', { Name: 'default' });
+  w.cloud[id].isDefault = true;
+  const igw = newId(w, 'igw');
+  w.cloud[igw] = { type: 'aws_internet_gateway', attrs: { vpc_id: id } };
+  list(w, 'aws_route_table').find(([, t]) => t.attrs.vpc_id === id)[1].routes.push({ cidr: '0.0.0.0/0', to: igw });
+  const sub = newId(w, 'subnet');
+  w.cloud[sub] = { type: 'aws_subnet', attrs: { vpc_id: id, cidr_block: '172.31.0.0/20', availability_zone: `${REGION}a`, map_public_ip_on_launch: true } };
+  return sub;
+}
+
+export function launch(w, attrs, extra = {}) {
+  const id = newId(w, 'i');
+  const net = w.cloud[attrs.subnet_id].attrs;
+  const n = (w.launched = (w.launched ?? 0) + 1);
+  const pub = extra.pub ?? net.map_public_ip_on_launch;
+  w.cloud[id] = { type: 'aws_instance', attrs, state: 'running', born: w.tick, priv: `${net.cidr_block.split('.').slice(0, 3).join('.')}.${10 + n}`, ...extra, pub: pub ? `203.0.113.${20 + n}` : null };
+  return id;
+}
+const live = (x) => (x.state ?? 'running') !== 'terminated';
+const instance = (w, id, op) => { const x = get(w, id, 'aws_instance'); return x && live(x) ? x : err('InvalidInstanceID.NotFound', op, `The instance ID '${id}' does not exist`); };
+const need = (w, id, type, label, code, op) => get(w, id, type) ?? err(code, op, `The ${label} ID '${id}' does not exist`);
+const tagsOf = (o) => { const text = arr(o['tag-specifications']).join(',') || arr(o.tags).join(','); const t = {}; for (const m of text.matchAll(/Key=([^,}]+),Value=([^,}\]]*)/g)) t[m[1]] = m[2]; return t; };
+const rules = (x) => arr(x.attrs.ingress).map((i) => `${i.protocol === '-1' ? 'all' : i.from_port === i.to_port ? i.from_port : `${i.from_port}-${i.to_port}`} from ${[...arr(i.cidr_blocks), ...arr(i.security_groups)].join('/')}`).join('; ');
+const same = (a, b) => JSON.stringify([a.protocol, a.from_port, a.to_port, arr(a.cidr_blocks), arr(a.security_groups)]) === JSON.stringify([b.protocol, b.from_port, b.to_port, arr(b.cidr_blocks), arr(b.security_groups)]);
+
+function ruleFrom(w, o, op) {
+  const p = one(o, 'protocol');
+  if (!['tcp', 'udp', 'icmp', '-1', 'all'].includes(p)) err('InvalidParameterValue', op, `Invalid value '${p}' for IP protocol. Unknown protocol.`);
+  const all = p === '-1' || p === 'all';
+  const m = /^(\d+)(?:-(\d+))?$/.exec(one(o, 'port') ?? '');
+  if (!all && !m) usage('the following arguments are required: --port');
+  const cidr = one(o, 'cidr');
+  const src = one(o, 'source-group');
+  if (!cidr === !src) err('InvalidParameterValue', op, 'Give exactly one source: --cidr or --source-group.');
+  if (cidr && !isCidr(cidr)) err('InvalidParameterValue', op, `CIDR block ${cidr} is malformed`);
+  if (src) need(w, src, 'aws_security_group', 'security group', 'InvalidGroup.NotFound', op);
+  return { from_port: all ? 0 : Number(m[1]), to_port: all ? 0 : Number(m[2] ?? m[1]), protocol: all ? '-1' : p, ...(cidr ? { cidr_blocks: [cidr] } : { security_groups: [src] }) };
+}
+const power = (from, to, key) => ({ need: ['instance-ids'], run: (w, o, op) => json({ [key]: o['instance-ids'].map((id) => { const x = instance(w, id, op); const was = x.state ?? 'running'; if (to === 'running' && was === 'stopped' && x.pub) x.pub = `203.0.113.${20 + (w.launched = (w.launched ?? 0) + 1)}`; if (to !== was) { x.state = to; x.ended = w.tick; } return { InstanceId: id, CurrentState: from, PreviousState: was }; }) }) });
+
+const EC2 = {
+  'describe-instances': { opt: ['instance-ids'], run: (w, o) => table([['InstanceId', 'Name', 'Type', 'State', 'PublicIp', 'PrivateIp', 'Subnet', 'AMI', 'Tags'], ...list(w, 'aws_instance').filter(([id]) => !o['instance-ids'] || o['instance-ids'].includes(id)).map(([id, x]) => [id, nameOf(x) || '-', x.attrs.instance_type, x.state ?? 'running', x.pub && x.state !== 'stopped' && live(x) ? x.pub : '-', x.priv ?? '-', x.attrs.subnet_id ?? '-', x.attrs.ami, JSON.stringify(x.attrs.tags ?? {})])]) },
+  'describe-images': { opt: ['owners', 'image-ids'], run: () => table([['ImageId', 'Name'], ['ami-0f1e2d3c', 'Amazon Linux 2023'], ['ami-0a1b2c3d', 'Ubuntu Server 24.04']]) },
+  'describe-security-groups': { opt: ['group-ids'], run: (w, o) => table([['GroupId', 'Name', 'Ingress'], ...list(w, 'aws_security_group').filter(([id]) => !o['group-ids'] || o['group-ids'].includes(id)).map(([id, x]) => [id, x.attrs.name, rules(x) || 'nothing'])]) },
+  'describe-vpcs': { opt: ['vpc-ids'], run: (w) => table([['VpcId', 'Cidr', 'Name'], ...list(w, 'aws_vpc').map(([id, x]) => [id, x.attrs.cidr_block, nameOf(x)])]) },
+  'describe-subnets': { opt: ['subnet-ids'], run: (w) => table([['SubnetId', 'Name', 'Cidr', 'Zone', 'VpcId'], ...list(w, 'aws_subnet').map(([id, x]) => [id, nameOf(x) || '-', x.attrs.cidr_block, x.attrs.availability_zone ?? '-', x.attrs.vpc_id])]) },
+  'describe-internet-gateways': { run: (w) => table([['InternetGatewayId', 'AttachedTo'], ...list(w, 'aws_internet_gateway').map(([id, x]) => [id, x.attrs.vpc_id ?? 'nothing'])]) },
+  'describe-route-tables': { opt: ['route-table-ids'], run: (w) => table([['RouteTableId', 'Name', 'Subnets', 'Routes'], ...list(w, 'aws_route_table').map(([id, x]) => [id, nameOf(x) || (x.main ? 'main' : '-'), arr(x.subnets).map((s) => nameOf(w.cloud[s] ?? { attrs: {} }) || s).join(', ') || (x.main ? 'all others' : '-'), x.routes.map((r) => `${r.cidr} to ${r.to}`).join('; ')])]) },
+  'create-vpc': { need: ['cidr-block'], opt: ['tag-specifications'], run: (w, o, op) => { const c = one(o, 'cidr-block'); if (!isCidr(c)) err('InvalidParameterValue', op, `Value (${c}) for parameter cidrBlock is invalid. This is not a valid CIDR block.`); return json({ Vpc: { VpcId: addVpc(w, c, tagsOf(o)), CidrBlock: c } }); } },
+  'create-subnet': { need: ['vpc-id', 'cidr-block'], opt: ['availability-zone', 'tag-specifications'], run: (w, o, op) => {
+    const v = need(w, one(o, 'vpc-id'), 'aws_vpc', 'vpc', 'InvalidVpcID.NotFound', op);
+    const c = one(o, 'cidr-block');
+    if (!isCidr(c) || !inCidr(c.split('/')[0], v.attrs.cidr_block)) err('InvalidSubnet.Range', op, `The CIDR '${c}' is invalid.`);
+    if (list(w, 'aws_subnet').some(([, x]) => x.attrs.vpc_id === one(o, 'vpc-id') && (inCidr(c.split('/')[0], x.attrs.cidr_block) || inCidr(x.attrs.cidr_block.split('/')[0], c)))) err('InvalidSubnet.Conflict', op, `The CIDR '${c}' conflicts with another subnet`);
+    const id = newId(w, 'subnet');
+    const tags = tagsOf(o);
+    w.cloud[id] = { type: 'aws_subnet', attrs: { vpc_id: one(o, 'vpc-id'), cidr_block: c, availability_zone: one(o, 'availability-zone') ?? `${REGION}a`, ...(Object.keys(tags).length ? { tags } : {}) } };
+    return json({ Subnet: { SubnetId: id, CidrBlock: c } });
+  } },
+  'modify-subnet-attribute': { need: ['subnet-id'], opt: ['map-public-ip-on-launch', 'no-map-public-ip-on-launch'], run: (w, o, op) => { need(w, one(o, 'subnet-id'), 'aws_subnet', 'subnet', 'InvalidSubnetID.NotFound', op).attrs.map_public_ip_on_launch = !o['no-map-public-ip-on-launch']; } },
+  'create-internet-gateway': { opt: ['tag-specifications'], run: (w, o) => { const id = newId(w, 'igw'); const tags = tagsOf(o); w.cloud[id] = { type: 'aws_internet_gateway', attrs: Object.keys(tags).length ? { tags } : {} }; return json({ InternetGateway: { InternetGatewayId: id, Attachments: [] } }); } },
+  'attach-internet-gateway': { need: ['internet-gateway-id', 'vpc-id'], run: (w, o, op) => {
+    const g = need(w, one(o, 'internet-gateway-id'), 'aws_internet_gateway', 'internetGateway', 'InvalidInternetGatewayID.NotFound', op);
+    need(w, one(o, 'vpc-id'), 'aws_vpc', 'vpc', 'InvalidVpcID.NotFound', op);
+    if (g.attrs.vpc_id) err('Resource.AlreadyAssociated', op, `resource ${one(o, 'internet-gateway-id')} is already attached to network ${g.attrs.vpc_id}`);
+    if (list(w, 'aws_internet_gateway').some(([, x]) => x.attrs.vpc_id === one(o, 'vpc-id'))) err('InvalidParameterValue', op, `Network ${one(o, 'vpc-id')} already has an internet gateway attached`);
+    g.attrs.vpc_id = one(o, 'vpc-id');
+  } },
+  'create-route-table': { need: ['vpc-id'], opt: ['tag-specifications'], run: (w, o, op) => { const v = need(w, one(o, 'vpc-id'), 'aws_vpc', 'vpc', 'InvalidVpcID.NotFound', op); const id = newId(w, 'rtb'); const tags = tagsOf(o); w.cloud[id] = { type: 'aws_route_table', attrs: { vpc_id: one(o, 'vpc-id'), ...(Object.keys(tags).length ? { tags } : {}) }, routes: [{ cidr: v.attrs.cidr_block, to: 'local' }], subnets: [] }; return json({ RouteTable: { RouteTableId: id } }); } },
+  'create-route': { need: ['route-table-id', 'destination-cidr-block', 'gateway-id'], run: (w, o, op) => {
+    const t = need(w, one(o, 'route-table-id'), 'aws_route_table', 'routeTable', 'InvalidRouteTableID.NotFound', op);
+    const g = need(w, one(o, 'gateway-id'), 'aws_internet_gateway', 'internetGateway', 'InvalidGatewayID.NotFound', op);
+    const c = one(o, 'destination-cidr-block');
+    if (!isCidr(c)) err('InvalidParameterValue', op, `Value (${c}) for parameter destinationCidrBlock is invalid.`);
+    if (g.attrs.vpc_id !== t.attrs.vpc_id) err('InvalidParameterValue', op, `route table ${one(o, 'route-table-id')} and network gateway ${one(o, 'gateway-id')} belong to different networks`);
+    if (t.routes.some((r) => r.cidr === c)) err('RouteAlreadyExists', op, `The route identified by ${c} already exists.`);
+    t.routes.push({ cidr: c, to: one(o, 'gateway-id') });
+    return json({ Return: true });
+  } },
+  'delete-route': { need: ['route-table-id', 'destination-cidr-block'], run: (w, o, op) => { const t = need(w, one(o, 'route-table-id'), 'aws_route_table', 'routeTable', 'InvalidRouteTableID.NotFound', op); const c = one(o, 'destination-cidr-block'); if (!t.routes.some((r) => r.cidr === c && r.to !== 'local')) err('InvalidRoute.NotFound', op, `no route with destination-cidr-block ${c} in route table ${one(o, 'route-table-id')}`); t.routes = t.routes.filter((r) => r.cidr !== c || r.to === 'local'); } },
+  'associate-route-table': { need: ['route-table-id', 'subnet-id'], run: (w, o, op) => { const t = need(w, one(o, 'route-table-id'), 'aws_route_table', 'routeTable', 'InvalidRouteTableID.NotFound', op); const s = one(o, 'subnet-id'); need(w, s, 'aws_subnet', 'subnet', 'InvalidSubnetID.NotFound', op); for (const [, x] of list(w, 'aws_route_table')) x.subnets = arr(x.subnets).filter((y) => y !== s); t.subnets.push(s); return json({ AssociationState: { State: 'associated' } }); } },
+  'create-security-group': { need: ['group-name', 'description'], opt: ['vpc-id', 'tag-specifications'], run: (w, o, op) => {
+    const vpc = one(o, 'vpc-id') ?? w.cloud[defaultSubnet(w)].attrs.vpc_id;
+    need(w, vpc, 'aws_vpc', 'vpc', 'InvalidVpcID.NotFound', op);
+    const n = one(o, 'group-name');
+    if (list(w, 'aws_security_group').some(([, x]) => x.attrs.name === n && x.attrs.vpc_id === vpc)) err('InvalidGroup.Duplicate', op, `The security group '${n}' already exists for VPC '${vpc}'`);
+    const id = newId(w, 'sg');
+    w.cloud[id] = { type: 'aws_security_group', attrs: { name: n, description: one(o, 'description'), vpc_id: vpc, ingress: [] } };
+    return json({ GroupId: id });
+  } },
+  'delete-security-group': { need: ['group-id'], run: (w, o, op) => { const id = one(o, 'group-id'); need(w, id, 'aws_security_group', 'security group', 'InvalidGroup.NotFound', op); if (Object.values(w.cloud).some((x) => live(x) && arr(x.attrs.vpc_security_group_ids).includes(id))) err('DependencyViolation', op, `resource ${id} has a dependent object`); delete w.cloud[id]; } },
+  'authorize-security-group-ingress': { need: ['group-id', 'protocol'], opt: ['port', 'cidr', 'source-group'], run: (w, o, op) => { const g = need(w, one(o, 'group-id'), 'aws_security_group', 'security group', 'InvalidGroup.NotFound', op); const r = ruleFrom(w, o, op); if (arr(g.attrs.ingress).some((x) => same(x, r))) err('InvalidPermission.Duplicate', op, 'the specified rule already exists'); g.attrs.ingress = [...arr(g.attrs.ingress), r]; return json({ Return: true }); } },
+  'revoke-security-group-ingress': { need: ['group-id', 'protocol'], opt: ['port', 'cidr', 'source-group'], run: (w, o, op) => { const g = need(w, one(o, 'group-id'), 'aws_security_group', 'security group', 'InvalidGroup.NotFound', op); const r = ruleFrom(w, o, op); if (!arr(g.attrs.ingress).some((x) => same(x, r))) err('InvalidPermission.NotFound', op, 'The specified rule does not exist in this security group.'); g.attrs.ingress = g.attrs.ingress.filter((x) => !same(x, r)); return json({ Return: true }); } },
+  'run-instances': { need: ['image-id', 'instance-type'], opt: ['subnet-id', 'security-group-ids', 'user-data', 'tag-specifications', 'count', 'key-name', 'associate-public-ip-address', 'no-associate-public-ip-address', 'iam-instance-profile'], run: (w, o, op) => {
+    if (!/^ami-[0-9a-f]{8,17}$/.test(one(o, 'image-id') ?? '')) err('InvalidAMIID.Malformed', op, `Invalid id: "${one(o, 'image-id')}"`);
+    const type = one(o, 'instance-type');
+    if (!/^[a-z]+\d[a-z]*\.(nano|micro|small|medium|large|\d*xlarge)$/.test(type)) err('InvalidParameterValue', op, `Invalid value '${type}' for InstanceType.`);
+    const count = Number(one(o, 'count') ?? 1);
+    if (!Number.isInteger(count) || count < 1 || count > 10) err('InvalidParameterValue', op, 'This simulator starts 1 to 10 instances at a time.');
+    const subnet = one(o, 'subnet-id') ?? defaultSubnet(w);
+    const net = need(w, subnet, 'aws_subnet', 'subnet', 'InvalidSubnetID.NotFound', op);
+    for (const g of arr(o['security-group-ids'])) if (need(w, g, 'aws_security_group', 'security group', 'InvalidGroup.NotFound', op).attrs.vpc_id !== net.attrs.vpc_id) err('InvalidParameter', op, `Security group ${g} and subnet ${subnet} belong to different networks.`);
+    const tags = tagsOf(o);
+    const data = o['user-data'] ? fileArg(w, one(o, 'user-data')) : '';
+    const html = /echo\s+["']?(.+?)["']?\s*>\s*\/usr\/share\/nginx\/html\/index\.html/.exec(data)?.[1];
+    const app = /^#!/.test(data) && /nginx/.test(data) && /(systemctl\s+(enable --now|start)|service nginx start)/.test(data) ? { port: 80, body: `${html ?? '<h1>Welcome to nginx!</h1>'}\n` } : undefined;
+    const pub = o['associate-public-ip-address'] ? true : o['no-associate-public-ip-address'] ? false : undefined;
+    const ids = Array.from({ length: count }, () => launch(w, { ami: one(o, 'image-id'), instance_type: type, subnet_id: subnet, vpc_security_group_ids: arr(o['security-group-ids']), ...(Object.keys(tags).length ? { tags } : {}) }, { ...(app ? { app } : {}), ...(pub === undefined ? {} : { pub }) }));
+    return json({ Instances: ids.map((id) => ({ InstanceId: id, InstanceType: type, State: 'pending', PrivateIpAddress: w.cloud[id].priv, ...(w.cloud[id].pub ? { PublicIpAddress: w.cloud[id].pub } : {}) })) });
+  } },
+  'start-instances': power('pending', 'running', 'StartingInstances'),
+  'stop-instances': power('stopping', 'stopped', 'StoppingInstances'),
+  'terminate-instances': power('shutting-down', 'terminated', 'TerminatingInstances'),
+  'create-tags': { need: ['resources', 'tags'], run: (w, o, op) => { const t = tagsOf(o); if (!Object.keys(t).length) usage('Tags look like this: --tags Key=Name,Value=web'); for (const id of o.resources) { const x = Object.hasOwn(w.cloud, id) ? w.cloud[id] : err('InvalidID', op, `The ID '${id}' is not valid`); x.attrs.tags = { ...x.attrs.tags, ...t }; } } },
+};
+
+// ---- load balancer and auto scaling -----------------------------------------------------------
+
+export const lbArn = (kind, name) => `arn:aws:elasticloadbalancing:${REGION}:${ACCOUNT}:${kind}/${name}/${hash(kind + name).slice(0, 8)}`;
+const members = (w, name) => list(w, 'aws_instance').filter(([, x]) => x.asg === name && live(x));
+const byArn = (w, arn, op) => list(w, 'aws_lb_target_group').find(([, x]) => lbArn('targetgroup', x.attrs.name) === arn) ?? err('TargetGroupNotFound', op, `One or more target groups not found`);
+export function targets(w, tg) {
+  const path = w.cloud[tg].attrs.health_check_path ?? '/';
+  return list(w, 'aws_autoscaling_group').filter(([, g]) => g.attrs.target_group === tg).flatMap(([, g]) => members(w, g.attrs.name)).map(([id, x]) => {
+    const up = (x.state ?? 'running') === 'running' && x.app;
+    const ok = up && arr(x.app.paths ?? ['/']).includes(path);
+    return { id, zone: w.cloud[x.attrs.subnet_id]?.attrs.availability_zone ?? '-', state: x.born === w.tick ? 'initial' : ok ? 'healthy' : 'unhealthy', why: ok ? '' : up ? `Health checks failed with these codes: [404]` : 'Request timed out', body: x.app?.body };
+  });
+}
+const asgOf = (w, n, op) => list(w, 'aws_autoscaling_group').find(([, x]) => x.attrs.name === n)?.[1] ?? err('ValidationError', op, `AutoScalingGroup name not found - AutoScalingGroup '${n}' not found`);
+const ELB = {
+  'describe-load-balancers': { run: (w) => table([['Name', 'State', 'DNSName'], ...list(w, 'aws_lb').map(([, x]) => [x.attrs.name, 'active', x.dns])]) },
+  'describe-target-groups': { run: (w) => table([['Name', 'Port', 'HealthCheckPath', 'TargetGroupArn'], ...list(w, 'aws_lb_target_group').map(([, x]) => [x.attrs.name, x.attrs.port, x.attrs.health_check_path, lbArn('targetgroup', x.attrs.name)])]) },
+  'describe-target-health': { need: ['target-group-arn'], run: (w, o, op) => table([['Target', 'Zone', 'State', 'Reason'], ...targets(w, byArn(w, one(o, 'target-group-arn'), op)[0]).map((t) => [t.id, t.zone, t.state, t.why])]) },
+  'modify-target-group': { need: ['target-group-arn', 'health-check-path'], run: (w, o, op) => { byArn(w, one(o, 'target-group-arn'), op)[1].attrs.health_check_path = one(o, 'health-check-path'); } },
+};
+const whole = (o, k, op) => { const n = Number(one(o, k)); if (!Number.isInteger(n) || n < 0 || n > 20) err('ValidationError', op, `--${k} must be a whole number from 0 to 20 in this simulator`); return n; };
+const ASG = {
+  'describe-auto-scaling-groups': { opt: ['auto-scaling-group-names'], run: (w) => table([['Name', 'Min', 'Desired', 'Max', 'Running', 'Cpu', 'Policy'], ...list(w, 'aws_autoscaling_group').map(([, x]) => { const n = members(w, x.attrs.name).length; return [x.attrs.name, x.attrs.min, x.attrs.desired, x.attrs.max, n, `${cpu(x, n)}%`, x.policy ? `keep CPU at ${x.policy}%` : 'none']; })]) },
+  'describe-scaling-activities': { opt: ['auto-scaling-group-name'], run: (w) => table([['Group', 'Activity', 'Cause'], ...list(w, 'aws_autoscaling_group').flatMap(([, x]) => [...(x.log ?? [])].reverse().slice(0, 12).map((l) => [x.attrs.name, ...l]))]) },
+  'set-desired-capacity': { need: ['auto-scaling-group-name', 'desired-capacity'], run: (w, o, op) => { const g = asgOf(w, one(o, 'auto-scaling-group-name'), op).attrs; const n = whole(o, 'desired-capacity', op); if (n < g.min || n > g.max) err('ValidationError', op, `New SetDesiredCapacity value ${n} is ${n > g.max ? `above max value ${g.max}` : `below min value ${g.min}`} for the AutoScalingGroup.`); g.desired = n; } },
+  'update-auto-scaling-group': { need: ['auto-scaling-group-name'], opt: ['min-size', 'max-size', 'desired-capacity'], run: (w, o, op) => {
+    const g = asgOf(w, one(o, 'auto-scaling-group-name'), op).attrs;
+    const min = o['min-size'] ? whole(o, 'min-size', op) : g.min;
+    const max = o['max-size'] ? whole(o, 'max-size', op) : g.max;
+    const want = o['desired-capacity'] ? whole(o, 'desired-capacity', op) : Math.min(max, Math.max(min, g.desired));
+    if (min > max) err('ValidationError', op, `Max bound, ${max}, must be greater than or equal to min bound, ${min}`);
+    if (want < min || want > max) err('ValidationError', op, `Desired capacity:${want} must be between the specified min size:${min} and max size:${max}`);
+    Object.assign(g, { min, max, desired: want });
+  } },
+  'put-scaling-policy': { need: ['auto-scaling-group-name', 'policy-name', 'policy-type', 'target-tracking-configuration'], run: (w, o, op) => {
+    const g = asgOf(w, one(o, 'auto-scaling-group-name'), op);
+    if (one(o, 'policy-type') !== 'TargetTrackingScaling') err('ValidationError', op, 'Only --policy-type TargetTrackingScaling is modelled here.');
+    let c;
+    try { c = JSON.parse(fileArg(w, one(o, 'target-tracking-configuration'))); } catch (e) { if (e instanceof CmdError) throw e; usage('Error parsing parameter --target-tracking-configuration: Invalid JSON'); }
+    if (c?.PredefinedMetricSpecification?.PredefinedMetricType !== 'ASGAverageCPUUtilization') err('ValidationError', op, 'Only the metric ASGAverageCPUUtilization is modelled here.');
+    if (!(c.TargetValue >= 10 && c.TargetValue <= 90)) err('ValidationError', op, 'TargetValue must be a number from 10 to 90 here.');
+    g.policy = c.TargetValue;
+    return json({ PolicyARN: `arn:aws:autoscaling:${REGION}:${ACCOUNT}:scalingPolicy:${one(o, 'policy-name')}` });
+  } },
+};
+const cpu = (g, n) => (n ? Math.min(100, Math.round((g.load ?? 20) / n)) : 0);
+
+// Keeps every Auto Scaling group at the size that is wanted. Runs after each command.
+export function cloudTick(w) {
+  for (const [, g] of list(w, 'aws_autoscaling_group')) {
+    const a = g.attrs;
+    const note = (what, why) => { (g.log ??= []).push([what, why]); };
+    if (g.policy) { const want = Math.min(a.max, Math.max(a.min, Math.ceil((g.load ?? 20) / g.policy))); if (want !== a.desired) { note(`Setting desired capacity from ${a.desired} to ${want}`, `the policy keeps CPU near ${g.policy}%`); a.desired = want; } }
+    for (const [id, x] of members(w, a.name)) if (x.state === 'stopped') { x.state = 'terminated'; note(`Terminating ${id}`, 'it failed its health check'); }
+    const mine = members(w, a.name);
+    for (let n = mine.length; n < a.desired; n++) {
+      const zones = a.subnets.map((s) => [members(w, a.name).filter(([, x]) => x.attrs.subnet_id === s).length, s]).sort((p, q) => p[0] - q[0]);
+      const id = launch(w, { ami: g.template.ami, instance_type: g.template.instance_type, subnet_id: zones[0][1], vpc_security_group_ids: arr(g.template.groups), tags: { Name: a.name } }, { asg: a.name, app: structuredClone(g.template.app), pub: false });
+      note(`Launching ${id}`, `${n} running, ${a.desired} wanted`);
+    }
+    for (const [id, x] of mine.slice(0, Math.max(0, mine.length - a.desired))) { x.state = 'terminated'; note(`Terminating ${id}`, `${mine.length} running, ${a.desired} wanted`); }
+  }
+  // Ended instances stay visible for a while, as in a real account.
+  for (const [id, x] of list(w, 'aws_instance')) if (x.state === 'terminated' && w.tick - (x.ended ??= w.tick) > 3) delete w.cloud[id];
+}
+
+// ---- Lambda and logs --------------------------------------------------------------------------
+
+const fnOf = (w, n, op) => list(w, 'aws_lambda_function').find(([, x]) => x.attrs.function_name === n)?.[1] ?? err('ResourceNotFoundException', op, `Function not found: arn:aws:lambda:${REGION}:${ACCOUNT}:function:${n}`);
+const zipOf = (w, v, op) => { if (!/^fileb:\/\//.test(v ?? '')) usage('--zip-file must be a file with the prefix fileb://'); fileArg(w, v); return w.fs.get(w.path(v.slice(8))).z ?? err('InvalidParameterValueException', op, 'Could not unzip uploaded file. Please check your file, then try to upload again.'); };
+const num = (o, k, lo, hi, op) => { const n = Number(one(o, k)); if (!Number.isInteger(n) || n < lo || n > hi) err('ValidationException', op, `Value '${one(o, k)}' at '${k}' failed to satisfy constraint: it must be from ${lo} to ${hi}`); return n; };
+const envOf = (v) => { if (/^\s*\{/.test(v)) { try { return JSON.parse(v).Variables ?? {}; } catch { usage('Error parsing parameter --environment: Invalid JSON'); } } const m = /^Variables=\{(.*)\}$/.exec(v); if (!m) usage('--environment looks like this: "Variables={NAME=value}"'); return Object.fromEntries(m[1].split(',').filter(Boolean).map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])); };
+const config = (x) => ({ FunctionName: x.attrs.function_name, Runtime: x.attrs.runtime, Role: x.attrs.role, Handler: x.attrs.handler, Timeout: x.attrs.timeout, MemorySize: x.attrs.memory_size, ...(x.attrs.environment ? { Environment: { Variables: x.attrs.environment } } : {}) });
+const settings = (w, x, o, op) => { if (o.timeout) x.attrs.timeout = num(o, 'timeout', 1, 900, op); if (o['memory-size']) x.attrs.memory_size = num(o, 'memory-size', 128, 10240, op); if (o.environment) x.attrs.environment = envOf(o.environment.join('')); if (o.handler) x.attrs.handler = one(o, 'handler'); if (o.role) x.attrs.role = role(w, one(o, 'role'), op); };
+function role(w, arn, op) {
+  const id = /^arn:aws:iam::\d{12}:(role\/[\w+=,.@-]+)$/.exec(arn ?? '')?.[1];
+  const r = id && get(w, id, 'aws_iam_role');
+  if (!r || !arr(r.trust?.Statement).some((s) => s.Effect === 'Allow' && arr(s.Principal?.Service).includes('lambda.amazonaws.com'))) err('InvalidParameterValueException', op, 'The role defined for the function cannot be assumed by Lambda.');
+  return arn;
+}
+const LAMBDA = {
+  'create-function': { need: ['function-name', 'runtime', 'role', 'handler', 'zip-file'], opt: ['timeout', 'memory-size', 'environment'], run: (w, o, op) => {
+    const n = one(o, 'function-name');
+    if (list(w, 'aws_lambda_function').some(([, x]) => x.attrs.function_name === n)) err('ResourceConflictException', op, `Function already exist: ${n}`);
+    if (!/^nodejs\d+\.x$/.test(one(o, 'runtime'))) err('InvalidParameterValueException', op, `Only Node.js functions are modelled here, for example --runtime nodejs22.x`);
+    const x = { type: 'aws_lambda_function', attrs: { function_name: n, runtime: one(o, 'runtime'), role: role(w, one(o, 'role'), op), handler: one(o, 'handler'), timeout: 3, memory_size: 128 }, code: zipOf(w, one(o, 'zip-file'), op), log: [] };
+    settings(w, x, { ...o, role: null }, op);
+    w.cloud[`function/${n}`] = x;
+    return json(config(x));
+  } },
+  'update-function-code': { need: ['function-name', 'zip-file'], run: (w, o, op) => { const x = fnOf(w, one(o, 'function-name'), op); x.code = zipOf(w, one(o, 'zip-file'), op); return json(config(x)); } },
+  'update-function-configuration': { need: ['function-name'], opt: ['timeout', 'memory-size', 'environment', 'handler', 'role'], run: (w, o, op) => { const x = fnOf(w, one(o, 'function-name'), op); settings(w, x, o, op); return json(config(x)); } },
+  'get-function-configuration': { need: ['function-name'], run: (w, o, op) => json(config(fnOf(w, one(o, 'function-name'), op))) },
+  'list-functions': { run: (w) => table([['FunctionName', 'Runtime', 'Timeout', 'Memory'], ...list(w, 'aws_lambda_function').map(([, x]) => [x.attrs.function_name, x.attrs.runtime, x.attrs.timeout, x.attrs.memory_size])]) },
+  'delete-function': { need: ['function-name'], run: (w, o, op) => { fnOf(w, one(o, 'function-name'), op); delete w.cloud[`function/${one(o, 'function-name')}`]; } },
+  invoke: { need: ['function-name'], opt: ['payload', 'cli-binary-format'], free: 1, run: (w, o, op) => {
+    const x = fnOf(w, one(o, 'function-name'), op);
+    const out = o._[0] ?? usage('the following arguments are required: outfile');
+    let event = {};
+    if (o.payload) {
+      const text = fileArg(w, one(o, 'payload'));
+      if (one(o, 'cli-binary-format') !== 'raw-in-base64-out') raise(`Invalid base64: "${text}"\nAdd --cli-binary-format raw-in-base64-out to pass plain JSON.`, 255);
+      try { event = JSON.parse(text); } catch { err('InvalidRequestContentException', op, 'Could not parse request body into json'); }
+    }
+    const who = `role/${x.attrs.role.split('/').pop()}`;
+    const r = runHandler(x, event, { read: (b, k) => s3Read(w, b, k), put: (b, k, c) => s3Put(w, b, k, c), has: (b) => !!get(w, b, 'aws_s3_bucket'), can: (action, res) => can(w, who, action, res) });
+    const id = w.id('request', 8);
+    x.runs = (x.runs ?? 0) + 1;
+    if (can(w, who, 'logs:PutLogEvents')) (x.log ??= []).push(`START RequestId: ${id} Version: $LATEST`, ...r.log, `END RequestId: ${id}`, `REPORT RequestId: ${id}  Duration: ${r.ms}.00 ms  Billed Duration: ${r.ms} ms  Memory Size: ${x.attrs.memory_size} MB${r.timedOut ? '  Status: timeout' : ''}`);
+    x.last = r.error ? 'error' : 'ok';
+    w.fs.write(w.path(out), JSON.stringify(r.error ?? r.value ?? null));
+    return json({ StatusCode: 200, ...(r.error ? { FunctionError: 'Unhandled' } : {}), ExecutedVersion: '$LATEST' });
+  } },
+};
+const LOGS = { tail: { free: 1, opt: ['since', 'follow'], run: (w, o, op) => {
+  const n = /^\/aws\/lambda\/(.+)$/.exec(o._[0] ?? '')?.[1];
+  const x = n && list(w, 'aws_lambda_function').find(([, f]) => f.attrs.function_name === n)?.[1];
+  if (!x?.log?.length) err('ResourceNotFoundException', 'FilterLogEvents', 'The specified log group does not exist.');
+  return x.log.slice(-60).join('\n');
+} } };
+
+// ---- command line -----------------------------------------------------------------------------
+
+const SERVICES = { iam: IAM, s3api: S3API, ec2: EC2, elbv2: ELB, autoscaling: ASG, lambda: LAMBDA, logs: LOGS, rds: { 'describe-db-instances': { run: (w) => table([['Identifier', 'Class', 'Engine', 'SecurityGroups', 'Endpoint'], ...list(w, 'aws_db_instance').map(([id, x]) => [id, x.attrs.instance_class, x.attrs.engine, arr(x.attrs.vpc_security_group_ids).join(', ') || '-', `${id}.db.${REGION}.rds.example:5432`])]) } }, sts: { 'get-caller-identity': { run: (w, o, op, ctx) => json({ Account: ACCOUNT, Arn: `arn:aws:iam::${ACCOUNT}:user/${ctx.who ?? 'drydock'}` }) } } };
+export const AWS_WORDS = Object.fromEntries([['s3', ['ls', 'mb', 'rb', 'cp', 'mv', 'sync', 'rm', 'presign']], ...Object.entries(SERVICES).map(([k, v]) => [k, Object.keys(v)])]);
+const S3_FLAGS = ['recursive', 'delete', 'force', 'expires-in'];
+
+function parseArgs(args) {
+  const o = { _: [] };
+  let cur = null;
+  for (const a of args) {
+    if (/^--[a-z]/.test(a)) { const eq = a.indexOf('='); cur = a.slice(2, eq < 0 ? undefined : eq); o[cur] = eq < 0 ? [] : [a.slice(eq + 1)]; if (['recursive', 'delete', 'force', 'follow'].includes(cur) || /public-ip/.test(cur)) cur = null; } else if (cur && (!o[cur].length || MANY.has(cur))) o[cur].push(a);
+    else o._.push(a);
+  }
+  return o;
+}
+const MANY = new Set(['instance-ids', 'group-ids', 'security-group-ids', 'resources', 'tags', 'tag-specifications', 'environment', 'public-access-block-configuration', 'subnet-ids', 'vpc-ids', 'auto-scaling-group-names', 'owners', 'image-ids', 'route-table-ids']);
+
+const ABOUT = { sts: 'who am I', iam: 'users, roles and access policies', s3: 'files: copy, list, delete', s3api: 'files: every detail', ec2: 'servers and networks', elbv2: 'load balancers', autoscaling: 'groups of servers', lambda: 'functions', logs: 'logs', rds: 'databases' };
+function help([svc, cmd]) {
+  const list = (a) => a.map((x) => `  ${x}`).join('\n');
+  if (!svc) return `aws <service> <action> [options]\n\nSERVICES\n${list(Object.keys(AWS_WORDS).map((k) => `${k.padEnd(13)}${ABOUT[k] ?? ''}`))}\n\nNext: aws ec2 help`;
+  if (!Object.hasOwn(AWS_WORDS, svc)) usage(`argument command: Invalid choice: '${svc}'. Modelled here: ${Object.keys(AWS_WORDS).join(', ')}`);
+  if (!cmd) return `aws ${svc} <action> [options]\n\nACTIONS\n${list(AWS_WORDS[svc])}\n\nNext: aws ${svc} ${AWS_WORDS[svc][0]} help`;
+  if (!AWS_WORDS[svc].includes(cmd)) usage(`argument operation: Invalid choice: '${cmd}'. Modelled for ${svc}: ${AWS_WORDS[svc].join(', ')}`);
+  if (svc === 's3') return `aws s3 ${cmd} ${{ cp: '<from> <to>', mv: '<from> <to>', sync: '<from> <to>', ls: '[s3://bucket/folder]' }[cmd] ?? '<s3://bucket/file>'}\n\nAn address in S3 looks like s3://bucket/file. Everything else is a file on this computer.\n\nOPTIONS\n${list(S3_FLAGS.map((x) => `--${x}`))}`;
+  const known = SERVICES[svc][cmd];
+  return `aws ${svc} ${cmd}${(known.need ?? []).map((x) => ` --${x} <value>`).join('')}\n\nREQUIRED\n${known.need?.length ? list(known.need.map((x) => `--${x}`)) : '  nothing'}\n\nOPTIONAL\n${known.opt?.length ? list(known.opt.map((x) => `--${x}`)) : '  nothing'}`;
+}
+
+export const aws = {
+  aws({ w, args }) {
+    if (args[0] === '--version') return 'aws-cli/2.22.0 (simulated)';
+    const all = parseArgs(args);
+    const [svc, cmd, ...rest] = all._;
+    const o = { ...all, _: rest };
+    const ctx = { who: one(o, 'profile') ?? w.env.AWS_PROFILE ?? null };
+    if (ctx.who === 'default' || ctx.who === 'drydock') ctx.who = null;
+    if (ctx.who && !w.cloud[`user/${ctx.who}`]) raise(`The config profile (${ctx.who}) could not be found`, 255);
+    const region = one(o, 'region') ?? w.env.AWS_REGION ?? REGION;
+    if (all._.at(-1) === 'help') return help(all._.slice(0, -1));
+    if (o.output && one(o, 'output') !== 'table') usage('Here lists are always printed as tables, so --output is not needed.');
+    if (o.filters) usage('--filters is not modelled here. Use grep on the table instead.');
+    if (o.query) usage('--query is not modelled here. Lists are printed as tables, so you can use grep and awk.');
+    for (const k of ['profile', 'region', 'output', 'no-cli-pager']) delete o[k];
+    if (!svc) usage(`usage: aws <service> <command> [parameters]. Modelled here: ${Object.keys(AWS_WORDS).join(', ')}`);
+    if (!Object.hasOwn(AWS_WORDS, svc)) usage(`argument command: Invalid choice: '${svc}'. Modelled here: ${Object.keys(AWS_WORDS).join(', ')}`);
+    if (!cmd || !AWS_WORDS[svc].includes(cmd)) usage(`argument operation: ${cmd ? `Invalid choice: '${cmd}'` : 'an operation is required'}. Modelled for ${svc}: ${AWS_WORDS[svc].join(', ')}`);
+    const known = svc === 's3' ? { opt: S3_FLAGS, free: 2 } : SERVICES[svc][cmd];
+    const strange = Object.keys(o).filter((k) => k !== '_' && ![...(known.need ?? []), ...(known.opt ?? [])].includes(k));
+    if (strange.length || o._.length > (known.free ?? 0)) usage(`Unknown options: ${[...strange.map((k) => `--${k}`), ...o._.slice(known.free ?? 0)].join(', ')}`);
+    const missing = (known.need ?? []).filter((k) => !o[k]?.length || o[k][0] === '');
+    if (missing.length) usage(`the following arguments are required: ${missing.map((k) => `--${k}`).join(', ')}`);
+    if (svc === 's3') return s3(w, cmd, o, ctx);
+    const op = pascal(cmd);
+    if (region !== REGION && !['iam', 'sts', 's3api'].includes(svc)) {
+      if (/^(describe|list)-/.test(cmd)) return `(nothing in ${region})`;
+      err('OptInRequired', op, `This simulated account only works in ${REGION}.`);
+    }
+    if (ctx.who && !['sts', 's3api'].includes(svc)) check(w, ctx, `${svc === 'elbv2' ? 'elasticloadbalancing' : svc}:${op}`, '*', op);
+    if (ctx.who && svc === 's3api' && !['get-object', 'delete-object'].includes(cmd)) check(w, ctx, `s3:${op}`, s3Arn(one(o, 'bucket')), op);
+    return known.run(w, o, op, ctx);
+  },
+  zip({ w, args }) {
+    const [to, ...files] = args.filter((a) => !a.startsWith('-'));
+    if (!to || !files.length) raise('zip error: Nothing to do! (usage: zip function.zip index.mjs)', 12);
+    const z = Object.fromEntries(files.map((f) => [f.replace(/^\.\//, ''), w.fs.read(w.path(f))]));
+    const p = w.path(to.endsWith('.zip') ? to : `${to}.zip`);
+    w.fs.write(p, `PK (zip archive with ${Object.keys(z).join(', ')})\n`);
+    w.fs.get(p).z = z;
+    return Object.keys(z).map((f) => `  adding: ${f} (deflated 42%)`).join('\n');
+  },
+};
+
+// ---- requests from the internet ---------------------------------------------------------------
+
+const timeout = (req) => ({ err: `Failed to connect to ${req.host} port ${req.port} after 10001 ms: Timeout was reached`, exit: 28 });
+export function awsHttp(w, req) {
+  if (req.host === 'checkip.amazonaws.com') return { code: 200, body: `${MY_IP}\n` };
+  const m = /^([a-z0-9][a-z0-9.-]+)\.s3\.[\w-]+\.amazonaws\.com$/.exec(req.host);
+  if (m) {
+    const key = req.path.slice(1);
+    const c = s3Read(w, m[1], key);
+    if (!get(w, m[1], 'aws_s3_bucket')) return { code: 404, body: '<Error><Code>NoSuchBucket</Code></Error>\n' };
+    const signed = new RegExp(`X-Amz-Signature=${sign(m[1], key)}(&|$)`).test(req.query);
+    if (!signed && !isPublic(w, m[1], key)) return { code: 403, body: '<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>\n' };
+    return c == null ? { code: 404, body: '<Error><Code>NoSuchKey</Code></Error>\n' } : { code: 200, body: c };
+  }
+  const lb = list(w, 'aws_lb').find(([, x]) => x.dns === req.host)?.[1];
+  if (lb) {
+    const ready = targets(w, lb.target).filter((t) => t.state === 'healthy');
+    if (!ready.length) return { code: 503, body: '<h1>503 Service Temporarily Unavailable</h1>\n' };
+    const t = ready[(w.turn = (w.turn ?? 0) + 1) % ready.length];
+    return { code: 200, body: `${t.body.trim()} (served by ${t.id} in ${t.zone})\n` };
+  }
+  const inst = list(w, 'aws_instance').find(([, x]) => live(x) && x.pub && x.pub === req.host)?.[1];
+  if (!inst) return /^(203\.0\.113|10\.|172\.31\.)/.test(req.host) ? timeout(req) : null;
+  if (inst.state === 'stopped' || !isPublicSubnet(w, inst.attrs.subnet_id) || !sgAllows(w, inst.attrs.vpc_security_group_ids, req.port, { ip: MY_IP })) return timeout(req);
+  if (inst.app?.port !== req.port) return { err: `Failed to connect to ${req.host} port ${req.port}: Connection refused`, exit: 7 };
+  if (inst.app.db) {
+    const db = w.cloud[inst.app.db];
+    if (!db || !sgAllows(w, db.attrs.vpc_security_group_ids, 5432, { ip: inst.priv, groups: arr(inst.attrs.vpc_security_group_ids) })) return { code: 500, body: `The shop is up, but the database ${inst.app.db} does not answer on port 5432 (timed out)\n` };
+  }
+  return { code: 200, body: inst.app.body };
+}

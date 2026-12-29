@@ -1,9 +1,11 @@
 // The simulated terminal: output log, one input, history and Tab completion.
+import { AWS_WORDS } from './sim/aws.js';
 import { COMMANDS } from './sim/world.js';
 import { play } from './sound.js';
 
 const HIDDEN = new Set(['diff-text', 'prom-reload', '[', ':', 'k', 'tf', 'tofu', 'drydock-break']);
 const SUBS = {
+  aws: Object.keys(AWS_WORDS).join(' '),
   git: 'add branch checkout cherry-pick clone commit diff fetch init log merge pull push rebase reflog remote reset restore revert show stash status switch tag',
   docker: 'build compose exec history images inspect logs network ps pull push restart rm rmi run start stats stop system tag volume',
   kubectl: 'apply cordon create delete describe drain edit exec expose get label logs patch port-forward rollout run scale set top uncordon',
@@ -79,6 +81,7 @@ export class Terminal {
     let opts;
     if (base.length <= 1) opts = Object.keys(COMMANDS).filter((c) => !HIDDEN.has(c));
     else if (base.length === 2 && SUBS[base[0]]) opts = SUBS[base[0]].split(' ');
+    else if (base[0] === 'aws' && base.length === 3 && AWS_WORDS[base[1]]) opts = AWS_WORDS[base[1]];
     else {
       const slash = cur.lastIndexOf('/');
       const dir = cur.slice(0, slash + 1);

@@ -1,16 +1,13 @@
-// The hosted site: public address, health check, no Real Mode, and limits for each visitor.
+// The hosted site: public address, health check, and limits for each visitor.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import WebSocket from 'ws';
 import { createApp } from '../server/index.js';
 import { visitorLimiter } from '../server/security.js';
 
 const PORT = 46236;
-const HOST = 'drydock.coditas.net';
-const never = () => { throw new Error('the engine must not be used on the hosted site'); };
-const engine = { status: never, open: never, check: never, resize: never, remove: never, sweep: never };
-const app = createApp({ port: PORT, engine, log: () => {}, publicUrl: `https://${HOST}`, limits: { sessions: 2, idleMs: 1000, maxMs: 1000, message: 1024, visitor: 30 } });
+const HOST = 'drydock.coditas.app';
+const app = createApp({ port: PORT, log: () => {}, publicUrl: `https://${HOST}`, perMinute: 30 });
 test.before(() => new Promise((r) => { app.server.listen(PORT, '127.0.0.1', r); }));
 test.after(() => app.close());
 const get = (path, headers = {}) => new Promise((resolve, reject) => { http.get({ host: '127.0.0.1', port: PORT, path, headers: { Host: HOST, ...headers } }, (res) => { let body = ''; res.on('data', (d) => { body += d; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body })); }).on('error', reject); });
@@ -26,10 +23,12 @@ test('the health check answers whatever the Host is', async () => {
   const r = await get('/health', { Host: '10.0.0.5:4600' });
   assert.deepEqual([r.status, r.body], [200, '{"ok":true}']);
 });
-test('Real Mode does not exist, not even for a request that looks right', async () => {
-  assert.deepEqual(JSON.parse((await get('/api/real/status')).body), { hosted: true });
-  const code = await new Promise((resolve) => { const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/real?workshop=shell`, { headers: { Host: HOST, Origin: `https://${HOST}` } }); ws.on('unexpected-response', (_, res) => resolve(res.statusCode)); ws.on('open', () => resolve('open')); ws.on('error', () => {}); });
-  assert.equal(code, 404);
+test('a client that is not behind the proxy cannot pick its own address', async () => {
+  const own = createApp({ port: PORT + 1, log: () => {}, perMinute: 1 });
+  await new Promise((r) => { own.server.listen(PORT + 1, '127.0.0.1', r); });
+  const from = (ip) => fetch(`http://127.0.0.1:${PORT + 1}/icon.svg`, { headers: { 'cf-connecting-ip': ip } });
+  assert.deepEqual([(await from('192.0.2.1')).status, (await from('192.0.2.2')).status], [200, 429]);
+  await own.close();
 });
 test('an unchanged file is not sent twice', async () => {
   const a = await get('/css/app.css', { 'cf-connecting-ip': '192.0.2.9' });

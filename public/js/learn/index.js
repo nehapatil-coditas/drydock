@@ -1,10 +1,12 @@
 import { start, linux, git } from './foundations.js';
 import { docker, kubernetes } from './containers.js';
+import { aws } from './aws.js';
 import { cicd, terraform, monitoring } from './delivery.js';
+import { cloudTick } from '../sim/aws.js';
 import { TRACKS, byId, createWorld } from '../labs/index.js';
 
 export const START = start;
-const byTrack = { linux, git, docker, kubernetes, cicd, terraform, monitoring };
+const byTrack = { linux, git, docker, kubernetes, cicd, aws, terraform, monitoring };
 export const LESSONS = [...start, ...Object.values(byTrack).flat()];
 export const lessonFor = (id) => LESSONS.find((l) => l.id === id);
 export const trackOf = (id) => TRACKS.find((t) => t.labs.some((l) => l.id === id));
@@ -19,6 +21,8 @@ export const PATH = [
 // Lessons run in the sandbox world, prepared by a few commands.
 export function lessonWorld(lesson) {
   const w = createWorld(byId('sandbox'));
+  if (lesson.cloud) Object.assign(w.cloud, structuredClone(lesson.cloud));
+  cloudTick(w);
   for (const c of lesson.before ?? []) { const r = w.exec(c); if (r.code) throw new Error(`${lesson.id}: ${c}: ${r.err}`); }
   return w;
 }
