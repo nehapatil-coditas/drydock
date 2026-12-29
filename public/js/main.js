@@ -7,10 +7,11 @@ import { Terminal } from './terminal.js';
 import { REFERENCE } from './reference.js';
 import { LESSONS, PATH, START, lessonFor, trackOf } from './learn/index.js';
 import { WORDS } from './learn/words.js';
-import { SCENES, sceneFor, sceneOf } from './how/scenes.js';
+import { SCENES, placesOf, sceneFor, sceneOf } from './how/scenes.js';
 import { pic, topicPic, liven } from './live.js';
 import { drawShop, runShop } from './shop.js';
 import { scenePage } from './how/player.js';
+import { ARCHITECTURES, architectureFor } from './how/architectures.js';
 import { lessonPage, kitList, rich } from './lesson.js';
 
 const app = document.getElementById('app');
@@ -90,6 +91,7 @@ function home() {
     ${drawShop()}
     <div id="topics"></div>
     <section class="wrap more"><a href="#/how" data-testid="home-how-link"><h3>Simulations</h3><p>Choose what goes wrong, guess how it ends, and watch what happens.</p></a>
+      <a href="#/architectures" data-testid="home-architectures-link"><h3>Architectures</h3><p>Whole systems: how servers, networks, databases and pipelines work as one.</p></a>
       <a href="#/lab/sandbox" data-testid="home-sandbox-link"><h3>Open sandbox</h3><p>Every tool in one world, with no goals. Break whatever you like.</p></a>
       <a href="#/reference" data-testid="home-reference-link"><h3>Reference</h3><p>What the words mean, and the commands worth remembering.</p></a></section>`;
   const stops = [runShip($('.ship'), $('.under'), loading), runShop($('.shop'))];
@@ -146,6 +148,27 @@ function scene(id) {
   const other = SCENES[(SCENES.indexOf(s) + 1) % SCENES.length];
   const links = `<a class="btn" href="#/learn/${s.lessons[0]}" data-testid="how-lesson-link">Learn: ${esc(lessonFor(s.lessons[0]).title)}</a><a class="btn ghost" href="#/lab/${s.lessons[0]}">Practise: ${esc(byId(s.lessons[0]).title)}</a><a class="btn ghost" href="#/how/${other.id}">Next simulation: ${esc(other.title)}</a>`;
   return scenePage(app, s, { links });
+}
+
+// ---- architectures ------------------------------------------------------------------------------
+
+function architectures() {
+  document.title = 'Architectures - DevOps by Doing';
+  app.innerHTML = `<section class="wrap page wider"><h1>How the pieces work together</h1><p>You know the tools one by one. Here you see whole systems, from one server to a complete delivery chain. Let something break, and see which piece saves you.</p>
+    <ul class="scenes">${ARCHITECTURES.map((s) => `<li class="t-${s.track}"><a href="#/architectures/${s.id}" data-testid="architecture-link-${s.id}">${pic(s.cover, s.shows)}<div><b>${esc(s.title)}</b><span>${esc(s.goal)}</span></div></a></li>`).join('')}</ul></section>`;
+}
+
+function architecture(id) {
+  const s = architectureFor(id);
+  const next = ARCHITECTURES[(ARCHITECTURES.indexOf(s) + 1) % ARCHITECTURES.length];
+  // Some places only exist with some choices, so take the names from all of them.
+  const names = s.choices[0].options.reduce((all, [v]) => ({ ...placesOf(s, { ...Object.fromEntries(s.choices.map((c) => [c.id, c.options[0][0]])), [s.choices[0].id]: v }), ...all }), {});
+  const list = (title, items) => `<div><h3>${title}</h3><ul>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+  const extra = `<section class="after"><h2>What each piece does</h2><p>You can also select a piece in the picture.</p><ul class="pieces">${Object.entries(s.pieces).map(([k, [does, without, paid, code, lesson]]) => `<li id="piece-${k}" tabindex="-1" data-testid="piece-${k}"><h3>${esc(names[k][0])}</h3><p>${esc(does)}</p><dl><dt>Without it</dt><dd>${esc(without)}</dd><dt>You pay</dt><dd>${esc(paid)}</dd><dt>In code</dt><dd><code>${esc(code)}</code></dd></dl><a href="#/learn/${lesson}">Learn: ${esc(lessonFor(lesson).title)}</a></li>`).join('')}</ul></section>
+    <section class="after fits">${list('A good choice for', s.yes)}${list('Think twice', s.no)}</section>`;
+  const links = `<a class="btn" href="#/lab/${s.lessons[0]}" data-testid="architecture-lab-link">Practise: ${esc(byId(s.lessons[0]).title)}</a>${s.lessons.slice(1).map((l) => `<a class="btn ghost" href="#/lab/${l}">Practise: ${esc(byId(l).title)}</a>`).join('')}<a class="btn ghost" href="#/architectures/${next.id}">Next: ${esc(next.title)}</a>`;
+  const onPlace = (place) => { const card = document.getElementById(`piece-${place}`); if (!card) return; card.scrollIntoView({ block: 'center' }); card.focus({ preventScroll: true }); };
+  return scenePage(app, s, { links, extra, onPlace, crumb: ['#/architectures', 'Architectures'] });
 }
 
 // ---- lab workspace ----------------------------------------------------------------------------
@@ -263,13 +286,19 @@ function labPage(id) {
     if (editing) {
       if (el.dataset.path === editing.path && $('#code', el)) return;
       el.dataset.path = editing.path;
-      el.innerHTML = `<div class="ed"><p class="mono">${esc(editing.path)}${editing.root ? ' (as root)' : ''}</p><textarea id="code" spellcheck="false" autocapitalize="off" aria-label="File contents. Press Escape, then Tab, to leave." data-testid="editor-input"></textarea><p class="actions"><button class="btn" id="save" data-testid="editor-save-button">${editing.after ? 'Save and apply' : 'Save'}</button><button class="btn ghost" id="cancel" data-testid="editor-cancel-button">Close without saving</button></p></div>`;
+      el.innerHTML = `<div class="ed"><p class="mono">${esc(editing.path)}${editing.root ? ' (as root)' : ''}</p><div class="lined"><pre id="nums" aria-hidden="true"></pre><textarea id="code" wrap="off" spellcheck="false" autocapitalize="off" aria-label="File contents. Press Escape, then Tab, to leave." data-testid="editor-input"></textarea></div><p class="actions"><button class="btn" id="save" data-testid="editor-save-button">${editing.after ? 'Save and apply' : 'Save'}</button><button class="btn ghost" id="cancel" data-testid="editor-cancel-button">Close without saving</button></p></div>`;
       const code = $('#code', el);
       code.value = editing.text;
+      // Error messages name a line, so the lines have numbers.
+      const nums = $('#nums', el);
+      const number = () => { const n = code.value.split('\n').length; if (nums.dataset.n !== String(n)) { nums.dataset.n = n; nums.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n'); } nums.scrollTop = code.scrollTop; };
+      code.oninput = number;
+      code.onscroll = number;
+      number();
       let trap = true;
       const save = () => { const a = { edit: editing.path, content: code.value, ...(editing.root ? { root: true } : {}), ...(editing.after ? { after: editing.after } : {}) }; if (a.content && !a.content.endsWith('\n')) a.content += '\n'; if (a.content.length > LIMITS.text) { term.print('That file is too large to save here.', 'err'); return; } editing = null; view = viewsFor(lab)[0]; run(a); term.input.focus(); };
       code.onkeydown = (e) => {
-        if (e.key === 'Tab' && trap && !e.shiftKey) { e.preventDefault(); code.setRangeText('  ', code.selectionStart, code.selectionEnd, 'end'); }
+        if (e.key === 'Tab' && trap && !e.shiftKey) { e.preventDefault(); code.setRangeText('  ', code.selectionStart, code.selectionEnd, 'end'); number(); }
         else if (e.key === 'Escape') trap = false;
         else if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); }
         else trap = true;
@@ -315,7 +344,7 @@ function labPage(id) {
       const s = lab.steps[step];
       g.innerHTML = `${lab.intro.map((t) => `<p>${fmt(t)}</p>`).join('')}<ol class="steps">${lab.steps.slice(0, step + 1).map((x, i) => (i < step
         ? `<li class="ok ${moved && i === step - 1 ? 'stamp' : ''}"><p>${fmt(x.do)}</p><p class="noteb">${fmt(x.note)}</p></li>`
-        : `<li class="now ${moved && step ? 'slide' : ''}"><p>${fmt(x.do)}</p>${hintN ? `<p class="hint">${fmt(x.hint)}</p>` : ''}${shown.sol === i ? solution(x.solve) : ''}<p class="actions">${hintN ? '' : '<button class="btn ghost small" id="hint" data-testid="lab-hint-button">Hint</button>'}${shown.sol === i ? '' : '<button class="btn ghost small" id="sol" data-testid="lab-solution-button">Show a solution</button>'}</p></li>`)).join('')}</ol>
+        : `<li class="now ${moved && step ? 'slide' : ''}"><p>${fmt(x.do)}</p>${x.shape ? `<div class="shape" data-testid="lab-shape"><p>The pattern. Replace the words in capitals.</p><pre tabindex="0">${esc(x.shape)}</pre></div>` : ''}${hintN ? `<p class="hint">${fmt(x.hint)}</p>` : ''}${shown.sol === i ? solution(x.solve) : ''}<p class="actions">${hintN ? '' : '<button class="btn ghost small" id="hint" data-testid="lab-hint-button">Hint</button>'}${shown.sol === i ? '' : '<button class="btn ghost small" id="sol" data-testid="lab-solution-button">Show a solution</button>'}</p></li>`)).join('')}</ol>
         ${lab.steps.length && s ? `<p class="quiet">Step ${step + 1} of ${lab.steps.length}</p>` : ''}${lab.steps.length && !s ? `<div class="win ${moved ? 'pop' : ''}" role="status">${loaded}<h2>Lab complete</h2><p>Keep exploring here if you like, or move on.</p>${after}</div>` : ''}`;
     }
     $('.task').innerHTML = isBox ? (w.broken != null && !resolved ? fmt(BREAKS[w.broken].text) : '') : isInc ? (resolved ? 'Resolved' : fmt(lab.goals.find((x) => !x.check(w))?.text ?? '')) : step < lab.steps.length ? fmt(lab.steps[step].do) : 'Lab complete';
@@ -408,11 +437,12 @@ function route() {
   if (page === 'lab') labPage(id);
   else if (page === 'learn' && lessonFor(id)) cleanup = lessonPage(app, id, { store, next: nextStep, scene: sceneOf(id) });
   else if (page === 'how') { if (sceneFor(id)) cleanup = scene(id); else scenes(); }
+  else if (page === 'architectures') { if (architectureFor(id)) cleanup = architecture(id); else architectures(); }
   else if (page === 'incidents') incidentsPage();
   else if (page === 'reference') reference();
   else if (page === 'progress') progress();
   else home();
-  document.querySelectorAll('nav a').forEach((a) => { if (a.getAttribute('href') === (location.hash || '#/')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  document.querySelectorAll('nav a').forEach((a) => { if (a.getAttribute('href') === (location.hash || '#/')) { a.setAttribute('aria-current', 'page'); a.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } else a.removeAttribute('aria-current'); });
   scrollTo(0, 0);
 }
 liven(app);

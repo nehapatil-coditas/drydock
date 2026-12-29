@@ -7,13 +7,14 @@ import puppeteer from 'puppeteer-core';
 import { createApp } from '../server/index.js';
 import { ALL } from '../public/js/labs/index.js';
 import { SCENES } from '../public/js/how/scenes.js';
+import { ARCHITECTURES } from '../public/js/how/architectures.js';
 import { LESSONS } from '../public/js/learn/index.js';
 
 const exe = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => p && existsSync(p));
 if (!exe) { console.error('No Chrome or Edge found. Set BROWSER_PATH.'); process.exit(1); }
 const shots = process.env.SHOTS ?? join(tmpdir(), 'drydock-shots');
 mkdirSync(shots, { recursive: true });
-const PORT = 46232;
+const PORT = Number(process.env.CHECK_PORT ?? 46232); // another port lets two of these run side by side
 const U = `http://localhost:${PORT}/`;
 const app = createApp({ port: PORT, log: () => {} });
 await new Promise((r) => { app.server.listen(PORT, '127.0.0.1', r); });
@@ -142,9 +143,9 @@ const lessons = (part) => async () => {
 };
 
 // Goes through simulations step by step, with every option of every choice, and looks for anything that does not fit.
-async function simulate(p, size, scenes) {
+async function simulate(p, size, scenes, base = 'how') {
   for (const s of scenes) {
-    await go(p, `#/how/${s.id}`);
+    await go(p, `#/${base}/${s.id}`);
     for (const c of s.choices) for (const [v] of [...c.options].reverse()) {
       await p.click(T(`how-${c.id}-${v}`));
       assert.ok(await p.$eval(T('how-next-button'), (e) => !e.offsetParent), 'first a guess, then the story');
@@ -175,7 +176,7 @@ async function simulate(p, size, scenes) {
     for (let i = 0; i < 2; i++) await p.click(T('how-back-button'));
     await p.click(T('how-next-button'));
     await new Promise((r) => { setTimeout(r, size === 'phone' ? 700 : 450); });
-    await p.screenshot({ path: join(shots, `how-${s.id}-${size}.png`) });
+    await p.screenshot({ path: join(shots, `${base}-${s.id}-${size}.png`) });
   }
 }
 async function simulations() {
@@ -251,9 +252,151 @@ async function incidentsTab() {
   await p.click(T('home-all-incidents-link'));
   await p.waitForSelector('.whole .incs');
   const q = await open(360, 760);
+  await go(q, '#/progress');
+  assert.ok(await q.$eval('nav [aria-current]', (e) => e.getBoundingClientRect().right <= innerWidth && e.getBoundingClientRect().left >= 0), 'the menu shows where you are');
+  assert.ok(await q.$eval('.top', (e) => e.offsetHeight < 130), 'the menu leaves room for the page');
   await go(q, '#/incidents');
   assert.ok((await overflow(q)) <= 0, 'incidents scroll sideways');
   await q.screenshot({ path: join(shots, 'incidents-phone.png') });
+}
+
+// The architectures: a tab, a page for each, a card for each piece, and labs to go on with.
+async function architecturesTab() {
+  const p = await open(1366, 820);
+  await go(p, '');
+  await p.click(T('nav-architectures-link'));
+  await p.waitForSelector('.scenes');
+  assert.equal(await p.$$eval('.scenes li', (a) => a.length), ARCHITECTURES.length);
+  assert.equal(await p.$eval('nav [aria-current]', (e) => e.textContent), 'Architectures');
+  await p.screenshot({ path: join(shots, 'architectures.png'), fullPage: true });
+  await simulate(p, 'desktop', ARCHITECTURES, 'architectures');
+  for (const a of ARCHITECTURES) {
+    await go(p, `#/architectures/${a.id}`);
+    assert.deepEqual(await p.$$eval('.pieces li', (x) => x.map((e) => e.id)), Object.keys(a.pieces).map((k) => `piece-${k}`));
+    await p.screenshot({ path: join(shots, `architecture-${a.id}-full.png`), fullPage: true });
+  }
+  await go(p, '#/architectures/threetier');
+  await p.click('.stage [data-id="db"]');
+  assert.equal(await p.evaluate(() => document.activeElement.id), 'piece-db', 'a place in the picture leads to its card');
+  await p.click('.crumb a');
+  await p.waitForSelector(T('architecture-link-grow'));
+  await p.click(T('architecture-link-grow'));
+  await p.waitForSelector(T('architecture-lab-link'));
+  await p.click(T('architecture-lab-link'));
+  await p.waitForSelector(T('terminal-input'));
+}
+const architecturesPhone = (part) => async () => {
+  const p = await open(360, 760);
+  await p.setViewport({ width: 360, height: 760, isMobile: true, hasTouch: true });
+  await go(p, '#/architectures');
+  assert.ok((await overflow(p)) <= 0, 'the list fits');
+  await simulate(p, 'phone', ARCHITECTURES.filter((_, i) => i % 2 === part), 'architectures');
+};
+
+// Writing a file: the pattern stands under the task, and the editor numbers the lines.
+async function writing() {
+  const p = await open(1366, 820);
+  await go(p, '#/lab/k8s-yaml');
+  assert.match(await text(p, T('lab-shape')), /kind: KIND/);
+  // Dark letters on light paper, or the other way round: the pattern must be easy to read.
+  const light = await p.evaluate(() => { const v = (c) => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); const [r, g, b] = x.getImageData(0, 0, 1, 1).data; return (0.3 * r + 0.6 * g + 0.1 * b) / 255; }; return Math.abs(v(getComputedStyle(document.querySelector('.shape pre')).color) - v(getComputedStyle(document.body).backgroundColor)); });
+  assert.ok(light > 0.5, 'the text can be read');
+  await type(p, 'edit pod.yaml');
+  await p.waitForSelector(T('editor-input'));
+  await p.type(T('editor-input'), 'apiVersion: v1\nkind: Pod\nmetadata:\n');
+  await p.keyboard.press('Tab');
+  await p.keyboard.type('name: hello\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27');
+  assert.equal(await text(p, '#nums'), '1\n2\n3\n4\n5\n6\n7\n8');
+  const rows = await p.evaluate(() => ['#nums', '#code'].map((s) => getComputedStyle(document.querySelector(s)).lineHeight));
+  assert.equal(rows[0], rows[1], 'a number stands next to its line');
+  await p.screenshot({ path: join(shots, 'editor.png') });
+  await p.click(T('editor-save-button'));
+  await type(p, 'kubectl apply --dry-run=client -f pod.yaml');
+  await p.waitForSelector('.steps .ok');
+  await new Promise((r) => { setTimeout(r, 600); });
+  await p.screenshot({ path: join(shots, 'writing.png') });
+  await go(p, '#/lab/tf-write');
+  assert.match(await text(p, T('lab-shape')), /required_providers/);
+  const q = await open(360, 760);
+  for (const l of ALL.filter((x) => x.steps?.some((s) => s.shape))) { await go(q, `#/lab/${l.id}`); assert.ok((await overflow(q)) <= 0, `${l.id} scrolls sideways on a phone`); }
+  await q.screenshot({ path: join(shots, 'writing-phone.png') });
+}
+
+// Everything by touch on a phone: every lab and incident is solved, every lesson example is run and every question answered.
+const hand = async (width = 360, height = 640) => { const p = await open(width, height); await p.setViewport({ width, height, isMobile: true, hasTouch: true }); return p; };
+const phoneLabs = (part) => async () => {
+  const p = await hand();
+  const bad = [];
+  for (const l of ALL.filter((_, i) => i % 3 === part)) {
+    await go(p, `#/lab/${l.id}`);
+    await p.waitForSelector(T('terminal-input'));
+    for (let i = 0; i < 12 && !(await p.$('.win')); i++) {
+      while (await p.$(T('lab-hint-button'))) await p.tap(T('lab-hint-button'));
+      if (await p.$(T('lab-solution-button'))) await p.tap(T('lab-solution-button'));
+      if ((await overflow(p)) > 0) bad.push(`${l.id}: step ${i + 1} scrolls sideways`);
+      await p.tap(T('lab-run-solution-button'));
+    }
+    if (!(await p.$('.win'))) bad.push(`${l.id}: not solved`);
+    for (const t of await p.$$('.tabs button')) { await t.tap(); if ((await overflow(p)) > 0) bad.push(`${l.id}: a view scrolls sideways`); }
+    const small = await p.$$eval('.brief button, .tabs button, .bar2 button, .win a', (a) => a.filter((e) => e.offsetParent && e.getBoundingClientRect().height < 36).map((e) => `${e.textContent.trim().slice(0, 30)} ${Math.round(e.getBoundingClientRect().height)}px`));
+    if (small.length) bad.push(`${l.id}: small buttons: ${[...new Set(small)].slice(0, 4).join(', ')}`);
+  }
+  assert.deepEqual(bad, []);
+};
+const phoneLessons = (part) => async () => {
+  const p = await hand();
+  const bad = [];
+  for (const l of LESSONS.filter((_, i) => i % 2 === part)) {
+    await go(p, `#/learn/${l.id}`);
+    for (const [i, t] of l.parts.flatMap((x) => x.tries ?? []).entries()) { await p.tap(T(`lesson-run-${i}`)); if (!(t.want ?? /no output/).test(await text(p, `[data-n="${i}"] .t-out`))) bad.push(`${l.id}: ${t.cmd}`); }
+    for (const [i, q] of l.quiz.entries()) await p.tap(T(`lesson-answer-${i}-${q.right}`));
+    if (!(await p.$('.gauge.is-done'))) bad.push(`${l.id}: not finished`);
+    if ((await overflow(p)) > 0) bad.push(`${l.id}: scrolls sideways`);
+  }
+  assert.deepEqual(bad, []);
+};
+// The keyboard of a phone takes about half of the screen. What you type must stay above it.
+async function phoneEditor() {
+  const p = await hand(390, 844);
+  await go(p, '#/lab/k8s-yaml');
+  await p.tap(T('terminal-input'));
+  await p.keyboard.type('edit pod.yaml');
+  await p.tap(T('terminal-run-button'));
+  await p.waitForSelector(T('editor-input'));
+  const shown = (id) => p.$eval(T(id), (e) => { const b = e.getBoundingClientRect(); const x = document.elementFromPoint(b.left + b.width / 2, b.top + Math.min(b.height / 2, 40)); return { top: Math.round(b.top), bottom: Math.round(b.bottom), high: innerHeight, free: x === e || e.contains(x) }; });
+  const at = await shown('editor-input');
+  assert.ok(at.top >= 0 && at.top < at.high - 80, `the editor is on the screen after it opens: ${JSON.stringify(at)}`);
+  await p.tap(T('editor-input'));
+  await p.setViewport({ width: 390, height: 440, isMobile: true, hasTouch: true });
+  await p.keyboard.type('apiVersion: v1\nkind: Pod\nmetadata:\n  name: hello\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27');
+  await new Promise((r) => { setTimeout(r, 300); });
+  await p.screenshot({ path: join(shots, 'phone-editor.png') });
+  const typed = await shown('editor-input');
+  assert.ok(typed.free && typed.top < typed.high - 60 && typed.bottom > 60, `the text stays in sight: ${JSON.stringify(typed)}`);
+  assert.ok((await p.$eval(T('editor-input'), (e) => parseFloat(getComputedStyle(e).fontSize))) >= 16, 'an iPhone does not zoom in');
+  await p.tap(T('editor-save-button'));
+  await p.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await p.tap(T('terminal-input'));
+  await p.keyboard.type('kubectl apply --dry-run=client -f pod.yaml');
+  await p.tap(T('terminal-run-button'));
+  await p.waitForSelector('.steps .ok');
+  await p.screenshot({ path: join(shots, 'phone-after-editor.png') });
+}
+// Held sideways, a phone is wide and very low.
+async function phoneSideways() {
+  const p = await hand(740, 360);
+  const bad = [];
+  for (const h of ['', '#/how', '#/architectures', '#/incidents', '#/reference', '#/progress', '#/learn/k8s-yaml', '#/lab/k8s-yaml', '#/lab/sandbox']) { await go(p, h); if ((await overflow(p)) > 0) bad.push(h); }
+  for (const [base, list] of [['how', SCENES], ['architectures', ARCHITECTURES]]) for (const s of list) {
+    await go(p, `#/${base}/${s.id}`);
+    await p.tap(T('how-watch-button'));
+    for (let i = 0; i < 20 && !(await p.$eval('#next', (e) => e.disabled)); i++) await p.tap(T('how-next-button'));
+    if (!(await p.$('.tell.end-good, .tell.end-bad')) || (await overflow(p)) > 0) bad.push(s.id);
+    const room = await p.$eval('.tell', (e) => e.getBoundingClientRect().height / innerHeight);
+    if (room > 0.45) bad.push(`${s.id}: the text covers ${Math.round(room * 100)}% of the screen`);
+  }
+  await p.screenshot({ path: join(shots, 'phone-sideways.png') });
+  assert.deepEqual(bad, []);
 }
 
 // The first visit on a phone: from the home page into the first lessons by touch.
@@ -277,7 +420,7 @@ async function firstVisit() {
 
 async function layouts(width, height, scheme) {
   const p = await open(width, height, scheme);
-  for (const [name, h] of [['home', ''], ['labv', '#/lab/k8s-service'], ['lesson', '#/learn/docker-run'], ['aws', '#/lab/aws-vpc'], ['kit', '#/learn/aws-vpc'], ['how', '#/how'], ['ref', '#/reference'], ['prog', '#/progress'], ['incidents', '#/incidents']]) {
+  for (const [name, h] of [['home', ''], ['labv', '#/lab/k8s-service'], ['lesson', '#/learn/docker-run'], ['aws', '#/lab/aws-vpc'], ['kit', '#/learn/aws-vpc'], ['how', '#/how'], ['architectures', '#/architectures'], ['architecture', '#/architectures/threetier'], ['ref', '#/reference'], ['prog', '#/progress'], ['incidents', '#/incidents']]) {
     await go(p, h);
     assert.ok((await overflow(p)) <= 0, `${name} scrolls sideways at ${width}px`);
     await p.screenshot({ path: join(shots, `${name}-${width}-${scheme}.png`), fullPage: ['home', 'kit'].includes(name) });
@@ -426,7 +569,7 @@ async function flooded() {
   }
 }
 
-const all = { lessons1: lessons(0), lessons2: lessons(1), simulations, simsPhone1: simulationsPhone(0), simsPhone2: simulationsPhone(1), simsPhone3: simulationsPhone(2), everyLab, homePage, incidentsTab, firstVisit, motionAndSound, touch, loadAndTraffic, reducedMotion, shop, flooded, solveByTyping, awsAnswers, incident, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
+const all = { lessons1: lessons(0), lessons2: lessons(1), simulations, architecturesTab, archPhone1: architecturesPhone(0), archPhone2: architecturesPhone(1), writing, simsPhone1: simulationsPhone(0), simsPhone2: simulationsPhone(1), simsPhone3: simulationsPhone(2), phoneLabs1: phoneLabs(0), phoneLabs2: phoneLabs(1), phoneLabs3: phoneLabs(2), phoneLessons1: phoneLessons(0), phoneLessons2: phoneLessons(1), phoneEditor, phoneSideways, everyLab, homePage, incidentsTab, firstVisit, motionAndSound, touch, loadAndTraffic, reducedMotion, shop, flooded, solveByTyping, awsAnswers, incident, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
 // Names after the command run only those parts.
 const names = process.argv.slice(2);
 const jobs = Object.fromEntries(Object.entries(all).filter(([n]) => !names.length || names.includes(n)));

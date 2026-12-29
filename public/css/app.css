@@ -81,6 +81,14 @@ label:has(input.sr:focus-visible){outline:3px solid var(--red);outline-offset:2p
 /* pictures in lists */
 .topic summary .place,.yard .place{width:100%;min-width:0;padding:0;background:none;align-self:center}[data-live] svg{display:block;width:100%;pointer-events:none}.topic .place:not(.is-live) *,.yard .place:not(.is-live) *,.incs .place:not(.is-live) *{animation:none}
 .incs a{position:relative}.incs .place{color-scheme:dark;position:absolute;right:0;top:14px;width:76px;min-width:0;margin:0;padding:0;background:none}.incs a>b,.incs a>span{margin-right:88px}
+/* architectures: a card for each piece */
+.stage.open .place{cursor:pointer}.stage.open .place:hover b{text-decoration:underline}
+.pieces{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:14px;margin:12px 0 0;padding:0;list-style:none}.pieces li{background:var(--panel);border-left:8px solid var(--c);padding:14px 18px 16px;display:flex;flex-direction:column;scroll-margin:80px}.pieces li:focus{outline:3px solid #ffc629;outline-offset:2px}.pieces h3{margin:0 0 6px}.pieces p{margin:0 0 10px}.pieces dl{margin:0 0 12px}.pieces dt{font-weight:600;font-size:15px}.pieces dd{margin:0 0 8px;color:var(--soft);overflow-wrap:anywhere}.pieces a{margin-top:auto}
+.fits{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:8px 48px}.fits ul{padding-left:20px;margin:6px 0 0}
+@media(min-width:900px){.desk:has(#code){grid-template-rows:minmax(0,3fr) minmax(0,2fr)}}
+/* the pattern to follow in a lab, and the line numbers of the editor */
+.shape{margin:0 0 12px;border:2px dashed var(--line);border-radius:4px;padding:10px 12px}.shape p{margin:0 0 6px;font-size:15px;color:var(--soft)}.shape pre{margin:0;background:none;color:var(--ink);padding:0;overflow-x:auto;font:14px/1.5 "JetBrains Mono",monospace;white-space:pre}
+.lined{flex:1;min-height:110px;display:flex;border:2px solid var(--line);background:var(--bg)}.lined pre{margin:0;padding:10px 8px;background:var(--panel);color:var(--soft);font:16px/1.5 "JetBrains Mono",monospace;text-align:right;min-width:44px;overflow:hidden;user-select:none;flex:none;white-space:pre}.ed .lined textarea{border:0;min-width:0;height:auto}.lined:focus-within{outline:3px solid #ffc629}.lined textarea:focus{outline:none}
 /* the shop on the home page */
 .shop{padding-top:clamp(32px,5vw,56px)}.shop header p{margin:6px 0 16px;max-width:66ch}
 .shop-stage{position:relative;display:grid;grid-template-columns:1fr 1fr 1.3fr;align-items:center;background:var(--panel);padding:18px clamp(8px,3vw,40px);overflow:hidden}
@@ -159,6 +167,10 @@ body.app footer{display:none}
 [hidden]{display:none!important}
 @media(max-width:999px){.lesson{grid-template-columns:minmax(0,1fr)}.lesson aside{position:static;margin:14px 0 20px}.lesson aside .view{max-height:320px}}
 @media(max-width:719px){.stage{gap:18px;padding:14px 12px}.how .choice div{gap:5px}.place{font-size:15px;padding:2px}.place span{font-size:14px}.art{min-height:84px;margin-bottom:4px}.art svg{height:78px}.art.chain li{width:26px;height:26px}.place.k-layer{padding:6px 8px}.place.k-layer b{font-size:12px}.tell.asking .btn{flex:1 1 40%;justify-content:center}.tell:not(.asking){position:sticky;bottom:0;}.tell{z-index:3;padding:10px 14px 2px}.tell .count{margin-bottom:0}.tell .say{font-size:16px;line-height:1.35;min-height:5.4em;margin-bottom:2px}.tell .run{min-height:0}.tell code{font-size:13px}.tell .actions{margin:8px 0;gap:8px;flex-wrap:nowrap}.tell.asking{position:static}.tell.asking .actions{flex-wrap:wrap}.tell .btn{padding:6px 12px;min-height:44px}}
+/* room for a finger */
+@media(pointer:coarse){.kit button{min-height:44px}.win .actions a:not(.btn){display:inline-block;padding:10px 0}}
+/* a phone held sideways: low, so the picture gets the room */
+@media(max-height:480px) and (orientation:landscape){.tell.asking{position:static}.tell:not(.asking){padding:6px 16px 2px}.tell:not(.asking) .count{float:right;margin:0 0 0 14px}.tell:not(.asking) .say{font-size:16px;line-height:1.35;max-width:none;min-height:2.7em;margin-bottom:0}.tell:not(.asking) .run{min-height:0}.tell .verdict{margin:0}.tell .actions{margin:5px 0}.tell .btn{min-height:44px;padding-block:4px}.stage,.stage.tall{row-gap:6px;padding-block:8px}.art{min-height:62px}.art svg{height:58px}}
 @media(max-width:700px){.flow{flex-direction:column;gap:20px}.flow li{flex:none}.flow li:not(:last-child)::after{right:auto;left:50%;top:auto;bottom:-13px;transform:translateX(-50%) rotate(135deg)}}
 @media(pointer:coarse){.try form{font-size:16px}.crumb a{display:inline-block;padding:10px 0}}
 @media(max-width:899px){.t-out .wide{white-space:pre;overflow-x:auto}.work{grid-template-columns:minmax(0,1fr)}.brief{border:0;padding:16px}.desk{grid-template-rows:auto auto}.view{max-height:340px}.term{min-height:60dvh}.t-scroll{max-height:70dvh}.lead{grid-template-columns:minmax(0,1fr)}.t-in textarea{font-size:16px}}
@@ -175,7 +187,7 @@ body.app footer{display:none}
 .clock{font:600 15px "JetBrains Mono",monospace;margin-bottom:8px}
 .t-out .alarm{color:#ffc629;font-weight:600;margin-top:8px}
 .loaded{display:block;height:92px;margin-bottom:12px;overflow:hidden}.loaded .deck,.loaded .cable{fill:currentColor}.loaded .cable{fill:none;stroke:currentColor;stroke-width:3}.loaded rect{fill:var(--c)}.loaded .ribs{stroke:#fff;stroke-width:3;opacity:.45}
-@media(max-width:600px){.top>a{flex:1}.top nav{order:3;gap:0 18px}}
+@media(max-width:600px){.top>a{flex:1}.top nav{order:3;gap:0 18px;flex-wrap:nowrap;width:100%;overflow-x:auto;scrollbar-width:none}.top nav a{flex:none}}
 .keys,.task{display:none}
 @media(max-width:899px){.task:not(:empty){display:block;margin:0;padding:8px 18px;background:#1b3239;border-top:1px solid #33494f;font-size:15px;line-height:1.35}.bar2 button{min-height:44px}.crumb a{display:inline-block;padding:12px 0}.crumb{margin:0}.pick button{min-height:44px}}
 @media(pointer:coarse){.t-in textarea{scroll-margin-bottom:84px}.keys{display:flex;flex:none;gap:6px;overflow-x:auto;padding:8px 10px;background:#1b3239;position:sticky;bottom:0}.keys button{flex:none;min-width:44px;min-height:44px;border:0;border-radius:4px;background:#2b4a53;font:600 15px "JetBrains Mono",monospace;padding:0 10px}.keys .go{background:#ffc629;color:#14262b;position:sticky;right:0;padding:0 16px}.files li{line-height:36px}.rows .cmd,.sizes .cmd{padding:8px 0}.send{min-height:44px}}

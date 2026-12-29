@@ -299,6 +299,11 @@ function defaultSubnet(w) {
   return sub;
 }
 
+// What a server does with its start script: nginx, with a page if the script writes one.
+export function appFrom(data) {
+  const html = /echo\s+["']?(.+?)["']?\s*>\s*\/usr\/share\/nginx\/html\/index\.html/.exec(data)?.[1];
+  return /^#!/.test(data) && /nginx/.test(data) && /(systemctl\s+(enable --now|start)|service nginx start)/.test(data) ? { port: 80, body: `${html ?? '<h1>Welcome to nginx!</h1>'}\n` } : undefined;
+}
 export function launch(w, attrs, extra = {}) {
   const id = newId(w, 'i');
   const net = w.cloud[attrs.subnet_id].attrs;
@@ -460,8 +465,7 @@ const EC2 = {
     for (const g of arr(o['security-group-ids'])) if (need(w, g, 'aws_security_group', 'security group', 'InvalidGroup.NotFound', op).attrs.vpc_id !== net.attrs.vpc_id) err('InvalidParameter', op, `Security group ${g} and subnet ${subnet} belong to different networks.`);
     const tags = tagsOf(o);
     const data = o['user-data'] ? fileArg(w, one(o, 'user-data')) : '';
-    const html = /echo\s+["']?(.+?)["']?\s*>\s*\/usr\/share\/nginx\/html\/index\.html/.exec(data)?.[1];
-    const app = /^#!/.test(data) && /nginx/.test(data) && /(systemctl\s+(enable --now|start)|service nginx start)/.test(data) ? { port: 80, body: `${html ?? '<h1>Welcome to nginx!</h1>'}\n` } : undefined;
+    const app = appFrom(data);
     const pub = o['associate-public-ip-address'] ? true : o['no-associate-public-ip-address'] ? false : undefined;
     const res = newId(w, 'r');
     const ids = Array.from({ length: count }, (_, index) => launch(w, { ami: one(o, 'image-id'), instance_type: type, subnet_id: subnet, vpc_security_group_ids: arr(o['security-group-ids']), ...(Object.keys(tags).length ? { tags } : {}) }, { ...(app ? { app } : {}), ...(pub === undefined ? {} : { pub }), res, index }));

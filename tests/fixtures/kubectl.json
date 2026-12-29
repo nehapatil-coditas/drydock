@@ -1,0 +1,1034 @@
+{
+ "yaml": [
+  {
+   "name": "tab",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n\tname: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 4: found character that cannot start any token\n",
+   "code": 1
+  },
+  {
+   "name": "no space",
+   "text": "apiVersion: v1\nkind:Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 3: could not find expected ':'\n",
+   "code": 1
+  },
+  {
+   "name": "no space first",
+   "text": "apiVersion:v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 2: mapping values are not allowed in this context\n",
+   "code": 1
+  },
+  {
+   "name": "no space deep",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image:nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 11: could not find expected ':'\n",
+   "code": 1
+  },
+  {
+   "name": "no space name",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name:web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 5: mapping values are not allowed in this context\n",
+   "code": 1
+  },
+  {
+   "name": "no colon",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 4: could not find expected ':'\n",
+   "code": 1
+  },
+  {
+   "name": "no colon spec",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 8: could not find expected ':'\n",
+   "code": 1
+  },
+  {
+   "name": "no colon containers",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 9: mapping values are not allowed in this context\n",
+   "code": 1
+  },
+  {
+   "name": "no colon labels",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 6: could not find expected ':'\n",
+   "code": 1
+  },
+  {
+   "name": "no colon last",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 12: could not find expected ':'\n",
+   "code": 1
+  },
+  {
+   "name": "two colons",
+   "text": "apiVersion: v1\nkind: Pod: x\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 2: mapping values are not allowed in this context\n",
+   "code": 1
+  },
+  {
+   "name": "deeper",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n    labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 5: mapping values are not allowed in this context\n",
+   "code": 1
+  },
+  {
+   "name": "deeper image",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n        image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 10: mapping values are not allowed in this context\n",
+   "code": 1
+  },
+  {
+   "name": "shallower",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n     image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 9: did not find expected '-' indicator\n",
+   "code": 1
+  },
+  {
+   "name": "shallower labels",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 4: did not find expected key\n",
+   "code": 1
+  },
+  {
+   "name": "far shallower image",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n   image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 9: did not find expected key\n",
+   "code": 1
+  },
+  {
+   "name": "image at list",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n    image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 9: did not find expected '-' indicator\n",
+   "code": 1
+  },
+  {
+   "name": "list key off",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 10: mapping values are not allowed in this context\n",
+   "code": 1
+  },
+  {
+   "name": "dash without space",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    -name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 10: mapping values are not allowed in this context\n",
+   "code": 1
+  },
+  {
+   "name": "open quote",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: \"web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 13: found unexpected end of stream\n",
+   "code": 1
+  },
+  {
+   "name": "open single quote",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: 'web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 13: found unexpected end of stream\n",
+   "code": 1
+  },
+  {
+   "name": "open bracket",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      args: [\"a\", \"b\"\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 11: did not find expected ',' or ']'\n",
+   "code": 1
+  },
+  {
+   "name": "open brace",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels: { app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 5: did not find expected ',' or '}'\n",
+   "code": 1
+  },
+  {
+   "name": "missing comma",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      args: [\"a\" \"b\"]\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 10: did not find expected ',' or ']'\n",
+   "code": 1
+  },
+  {
+   "name": "twice",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  name: site\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "pod/site created (dry run)\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "name": "percent",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: %web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 6: found character that cannot start any token\n",
+   "code": 1
+  },
+  {
+   "name": "at sign",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: @web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 6: found character that cannot start any token\n",
+   "code": 1
+  },
+  {
+   "name": "star",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: *web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: unknown anchor 'web' referenced\n",
+   "code": 1
+  },
+  {
+   "name": "quote then text",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: \"web\" site\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 5: did not find expected key\n",
+   "code": 1
+  },
+  {
+   "name": "empty",
+   "text": "",
+   "out": "",
+   "err": "error: no objects passed to apply\n",
+   "code": 1
+  },
+  {
+   "name": "comment",
+   "text": "# nothing yet\n",
+   "out": "",
+   "err": "error: no objects passed to apply\n",
+   "code": 1
+  },
+  {
+   "name": "only text",
+   "text": "hello\n",
+   "out": "",
+   "err": "error: error validating \"x.yaml\": error validating data: invalid object to validate; if you choose to ignore these errors, turn validation off with --validate=false\n",
+   "code": 1
+  },
+  {
+   "name": "no kind",
+   "text": "apiVersion: v1\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error validating \"x.yaml\": error validating data: kind not set; if you choose to ignore these errors, turn validation off with --validate=false\n",
+   "code": 1
+  },
+  {
+   "name": "no version",
+   "text": "kind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error validating \"x.yaml\": error validating data: apiVersion not set; if you choose to ignore these errors, turn validation off with --validate=false\n",
+   "code": 1
+  },
+  {
+   "name": "list",
+   "text": "- a\n- b\n",
+   "out": "",
+   "err": "error: error validating \"x.yaml\": error validating data: invalid object to validate; if you choose to ignore these errors, turn validation off with --validate=false\n",
+   "code": 1
+  },
+  {
+   "name": "good",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "pod/web created (dry run)\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "name": "no kind and version",
+   "text": "metadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error validating \"x.yaml\": error validating data: [apiVersion not set, kind not set]; if you choose to ignore these errors, turn validation off with --validate=false\n",
+   "code": 1
+  },
+  {
+   "name": "no name",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error when retrieving current configuration of:\nResource: \"/v1, Resource=pods\", GroupVersionKind: \"/v1, Kind=Pod\"\nName: \"\", Namespace: \"default\"\nfrom server for: \"x.yaml\": resource name may not be empty\n",
+   "code": 1
+  },
+  {
+   "name": "two good",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  ports:\n    - port: 80\n",
+   "out": "pod/web created (dry run)\nservice/web created (dry run)\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "name": "second broken",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n---\napiVersion: v1\nkind: Service\nmetadata\n  name: web\n",
+   "out": "pod/web created (dry run)\n",
+   "err": "error: error parsing x.yaml: error converting YAML to JSON: yaml: line 4: could not find expected ':'\n",
+   "code": 1
+  }
+ ],
+ "gen": [
+  {
+   "cmd": "create deployment web --image=nginx:1.27-alpine --dry-run=client -o yaml",
+   "out": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  labels:\n    app: web\n  name: web\nspec:\n  replicas: 1\n  selector:\n    matchLabels:\n      app: web\n  strategy: {}\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n      - image: nginx:1.27-alpine\n        name: nginx\n        resources: {}\nstatus: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create deployment web --image=shop/web:1.0 --replicas=3 --port=8080 --dry-run=client -o yaml",
+   "out": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  labels:\n    app: web\n  name: web\nspec:\n  replicas: 3\n  selector:\n    matchLabels:\n      app: web\n  strategy: {}\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n      - image: shop/web:1.0\n        name: web\n        ports:\n        - containerPort: 8080\n        resources: {}\nstatus: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create deployment web --image=nginx --dry-run=client",
+   "out": "deployment.apps/web created (dry run)\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create deployment web --image=nginx --dry-run=client -o json",
+   "out": "{\n    \"kind\": \"Deployment\",\n    \"apiVersion\": \"apps/v1\",\n    \"metadata\": {\n        \"name\": \"web\",\n        \"labels\": {\n            \"app\": \"web\"\n        }\n    },\n    \"spec\": {\n        \"replicas\": 1,\n        \"selector\": {\n            \"matchLabels\": {\n                \"app\": \"web\"\n            }\n        },\n        \"template\": {\n            \"metadata\": {\n                \"labels\": {\n                    \"app\": \"web\"\n                }\n            },\n            \"spec\": {\n                \"containers\": [\n                    {\n                        \"name\": \"nginx\",\n                        \"image\": \"nginx\",\n                        \"resources\": {}\n                    }\n                ]\n            }\n        },\n        \"strategy\": {}\n    },\n    \"status\": {}\n}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create deployment web --image=nginx --dry-run=client -o name",
+   "out": "deployment.apps/web\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "run web --image=nginx:1.27-alpine --dry-run=client -o yaml",
+   "out": "apiVersion: v1\nkind: Pod\nmetadata:\n  labels:\n    run: web\n  name: web\nspec:\n  containers:\n  - image: nginx:1.27-alpine\n    name: web\n    resources: {}\n  dnsPolicy: ClusterFirst\n  restartPolicy: Always\nstatus: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "run web --image=nginx --port=80 --dry-run=client -o yaml",
+   "out": "apiVersion: v1\nkind: Pod\nmetadata:\n  labels:\n    run: web\n  name: web\nspec:\n  containers:\n  - image: nginx\n    name: web\n    ports:\n    - containerPort: 80\n    resources: {}\n  dnsPolicy: ClusterFirst\n  restartPolicy: Always\nstatus: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "run web --image=nginx --dry-run=client",
+   "out": "pod/web created (dry run)\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "run web --image=busybox:1.36 --restart=Never --dry-run=client -o yaml -- sleep 60",
+   "out": "apiVersion: v1\nkind: Pod\nmetadata:\n  labels:\n    run: web\n  name: web\nspec:\n  containers:\n  - args:\n    - sleep\n    - \"60\"\n    image: busybox:1.36\n    name: web\n    resources: {}\n  dnsPolicy: ClusterFirst\n  restartPolicy: Never\nstatus: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "run web --image=nginx --labels=app=web,tier=a --dry-run=client -o yaml",
+   "out": "apiVersion: v1\nkind: Pod\nmetadata:\n  labels:\n    app: web\n    tier: a\n  name: web\nspec:\n  containers:\n  - image: nginx\n    name: web\n    resources: {}\n  dnsPolicy: ClusterFirst\n  restartPolicy: Always\nstatus: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "run web --image=busybox:1.36 --command --dry-run=client -o yaml -- sleep 60",
+   "out": "apiVersion: v1\nkind: Pod\nmetadata:\n  labels:\n    run: web\n  name: web\nspec:\n  containers:\n  - command:\n    - sleep\n    - \"60\"\n    image: busybox:1.36\n    name: web\n    resources: {}\n  dnsPolicy: ClusterFirst\n  restartPolicy: Always\nstatus: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create service clusterip web --tcp=80:8080 --dry-run=client -o yaml",
+   "out": "apiVersion: v1\nkind: Service\nmetadata:\n  labels:\n    app: web\n  name: web\nspec:\n  ports:\n  - name: 80-8080\n    port: 80\n    protocol: TCP\n    targetPort: 8080\n  selector:\n    app: web\n  type: ClusterIP\nstatus:\n  loadBalancer: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create service nodeport web --tcp=80 --dry-run=client -o yaml",
+   "out": "apiVersion: v1\nkind: Service\nmetadata:\n  labels:\n    app: web\n  name: web\nspec:\n  ports:\n  - name: \"80\"\n    port: 80\n    protocol: TCP\n    targetPort: 80\n  selector:\n    app: web\n  type: NodePort\nstatus:\n  loadBalancer: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create service clusterip web --dry-run=client -o yaml",
+   "out": "",
+   "err": "error: at least one tcp port specifier must be provided\n",
+   "code": 1
+  },
+  {
+   "cmd": "create service",
+   "out": "",
+   "err": "Create a service using a specified subcommand.\n\nAliases:\nservice, svc\n\nAvailable Commands:\n  clusterip      Create a ClusterIP service\n  externalname   Create an ExternalName service\n  loadbalancer   Create a LoadBalancer service\n  nodeport       Create a NodePort service\n\nUsage:\n  kubectl create service [flags] [options]\n\nUse \"kubectl create service <command> --help\" for more information about a given command.\nUse \"kubectl options\" for a list of global command-line options (applies to all commands).\n",
+   "code": 1
+  },
+  {
+   "cmd": "create configmap c --from-literal=A=1 --from-literal=B=two --dry-run=client -o yaml",
+   "out": "apiVersion: v1\ndata:\n  A: \"1\"\n  B: two\nkind: ConfigMap\nmetadata:\n  name: c\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create configmap c --dry-run=client -o yaml",
+   "out": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create secret generic s --from-literal=PASSWORD=hunter2 --dry-run=client -o yaml",
+   "out": "apiVersion: v1\ndata:\n  PASSWORD: aHVudGVyMg==\nkind: Secret\nmetadata:\n  name: s\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create secret generic s --from-literal=PASSWORD --dry-run=client -o yaml",
+   "out": "",
+   "err": "error: invalid literal source PASSWORD, expected key=value\n",
+   "code": 1
+  },
+  {
+   "cmd": "create namespace shop --dry-run=client -o yaml",
+   "out": "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: shop\nspec: {}\nstatus: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create namespace shop --dry-run=client",
+   "out": "namespace/shop created (dry run)\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create job hello --image=busybox:1.36 --dry-run=client -o yaml -- echo hi",
+   "out": "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: hello\nspec:\n  template:\n    metadata: {}\n    spec:\n      containers:\n      - command:\n        - echo\n        - hi\n        image: busybox:1.36\n        name: hello\n        resources: {}\n      restartPolicy: Never\nstatus: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create job hello --image=busybox:1.36 --dry-run=client -o yaml",
+   "out": "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: hello\nspec:\n  template:\n    metadata: {}\n    spec:\n      containers:\n      - image: busybox:1.36\n        name: hello\n        resources: {}\n      restartPolicy: Never\nstatus: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create job hello",
+   "out": "",
+   "err": "error: either --image or --from must be specified\n",
+   "code": 1
+  },
+  {
+   "cmd": "create job",
+   "out": "",
+   "err": "error: exactly one NAME is required, got 0\nSee 'kubectl create job -h' for help and examples\n",
+   "code": 1
+  },
+  {
+   "cmd": "create job hello --image=busybox --dry-run=client",
+   "out": "job.batch/hello created (dry run)\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create cronjob tidy --image=busybox:1.36 --dry-run=client -o yaml --schedule=\"*/5 * * * *\" -- echo hi",
+   "out": "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: tidy\nspec:\n  jobTemplate:\n    metadata:\n      name: tidy\n    spec:\n      template:\n        metadata: {}\n        spec:\n          containers:\n          - command:\n            - echo\n            - hi\n            image: busybox:1.36\n            name: tidy\n            resources: {}\n          restartPolicy: OnFailure\n  schedule: '*/5 * * * *'\nstatus: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create cronjob tidy",
+   "out": "",
+   "err": "error: required flag(s) \"image\", \"schedule\" not set\n",
+   "code": 1
+  },
+  {
+   "cmd": "create cronjob tidy --image=busybox",
+   "out": "",
+   "err": "error: required flag(s) \"schedule\" not set\n",
+   "code": 1
+  },
+  {
+   "cmd": "create ingress shop --rule=shop.local/=web:80 --dry-run=client -o yaml",
+   "out": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: shop\nspec:\n  rules:\n  - host: shop.local\n    http:\n      paths:\n      - backend:\n          service:\n            name: web\n            port:\n              number: 80\n        path: /\n        pathType: Exact\nstatus:\n  loadBalancer: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create ingress shop --rule=shop.local/*=web:80 --rule=shop.local/api*=api:8080 --dry-run=client -o yaml",
+   "out": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: shop\nspec:\n  rules:\n  - host: shop.local\n    http:\n      paths:\n      - backend:\n          service:\n            name: web\n            port:\n              number: 80\n        path: /\n        pathType: Prefix\n      - backend:\n          service:\n            name: api\n            port:\n              number: 8080\n        path: /api\n        pathType: Prefix\nstatus:\n  loadBalancer: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create ingress shop --class=nginx --rule=shop.local/*=web:80 --dry-run=client -o yaml",
+   "out": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: shop\nspec:\n  ingressClassName: nginx\n  rules:\n  - host: shop.local\n    http:\n      paths:\n      - backend:\n          service:\n            name: web\n            port:\n              number: 80\n        path: /\n        pathType: Prefix\nstatus:\n  loadBalancer: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create ingress shop",
+   "out": "",
+   "err": "error: not enough information provided: every ingress has to either specify a default-backend (which catches all traffic) or a list of rules (which catch specific paths)\n",
+   "code": 1
+  },
+  {
+   "cmd": "create ingress shop --rule=x",
+   "out": "",
+   "err": "error: rule x is invalid and should be in format host/path=svcname:svcport[,tls[=secret]]\n",
+   "code": 1
+  },
+  {
+   "cmd": "create ingress shop --default-backend=web:80 --dry-run=client -o yaml",
+   "out": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: shop\nspec:\n  defaultBackend:\n    service:\n      name: web\n      port:\n        number: 80\nstatus:\n  loadBalancer: {}\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create deployment web",
+   "out": "",
+   "err": "error: required flag(s) \"image\" not set\n",
+   "code": 1
+  },
+  {
+   "cmd": "create deployment",
+   "out": "",
+   "err": "error: required flag(s) \"image\" not set\n",
+   "code": 1
+  },
+  {
+   "cmd": "create namespace",
+   "out": "",
+   "err": "error: exactly one NAME is required, got 0\nSee 'kubectl create namespace -h' for help and examples\n",
+   "code": 1
+  },
+  {
+   "cmd": "create configmap",
+   "out": "",
+   "err": "error: exactly one NAME is required, got 0\nSee 'kubectl create configmap -h' for help and examples\n",
+   "code": 1
+  },
+  {
+   "cmd": "create secret",
+   "out": "",
+   "err": "Create a secret with specified type.\n\n A docker-registry type secret is for accessing a container registry.\n\n A generic type secret indicate an Opaque secret type.\n\n A tls type secret holds TLS certificate and its associated key.\n\nAvailable Commands:\n  docker-registry   Create a secret for use with a Docker registry\n  generic           Create a secret from a local file, directory, or literal value\n  tls               Create a TLS secret\n\nUsage:\n  kubectl create secret (docker-registry | generic | tls) [options]\n\nUse \"kubectl create secret <command> --help\" for more information about a given command.\nUse \"kubectl options\" for a list of global command-line options (applies to all commands).\n",
+   "code": 1
+  },
+  {
+   "cmd": "create",
+   "out": "",
+   "err": "error: must specify one of -f and -k\n",
+   "code": 1
+  },
+  {
+   "cmd": "create thing x",
+   "out": "",
+   "err": "error: Unexpected args: [thing x]\nSee 'kubectl create -h' for help and examples\n",
+   "code": 1
+  },
+  {
+   "cmd": "apply",
+   "out": "",
+   "err": "error: must specify one of -f and -k\n",
+   "code": 1
+  },
+  {
+   "cmd": "apply -f nope.yaml",
+   "out": "",
+   "err": "error: the path \"nope.yaml\" does not exist\n",
+   "code": 1
+  },
+  {
+   "cmd": "explain",
+   "out": "",
+   "err": "error: You must specify the type of resource to explain. Use \"kubectl api-resources\" for a complete list of supported resources.\n",
+   "code": 1
+  }
+ ],
+ "live": [
+  {
+   "cmd": "apply -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "pod/web created\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "apply -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "pod/web unchanged\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "apply -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.26-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "pod/web configured\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "Error from server (AlreadyExists): error when creating \"x.yaml\": pods \"web\" already exists\n",
+   "code": 1
+  },
+  {
+   "cmd": "delete -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "pod \"web\" deleted from default namespace\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "delete -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "Error from server (NotFound): error when deleting \"x.yaml\": pods \"web\" not found\n",
+   "code": 1
+  },
+  {
+   "cmd": "create -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "pod/web created\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "apply -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "pod/web configured\n",
+   "err": "Warning: resource pods/web is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.\n",
+   "code": 0
+  },
+  {
+   "cmd": "delete pod web",
+   "out": "pod \"web\" deleted from default namespace\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "delete pod web",
+   "out": "",
+   "err": "Error from server (NotFound): pods \"web\" not found\n",
+   "code": 1
+  },
+  {
+   "cmd": "delete pod/web",
+   "out": "",
+   "err": "Error from server (NotFound): pods \"web\" not found\n",
+   "code": 1
+  },
+  {
+   "cmd": "delete pods",
+   "out": "",
+   "err": "error: resource(s) were provided, but no name was specified\n",
+   "code": 1
+  },
+  {
+   "cmd": "apply -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: bad\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "Error from server (BadRequest): error when creating \"x.yaml\": Pod in version \"v1\" cannot be handled as a Pod: strict decoding error: unknown field \"spec.x\"\n",
+   "code": 1
+  },
+  {
+   "cmd": "create -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: bad\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "Error from server (BadRequest): error when creating \"x.yaml\": Pod in version \"v1\" cannot be handled as a Pod: strict decoding error: unknown field \"spec.x\"\n",
+   "code": 1
+  },
+  {
+   "cmd": "apply -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: one\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "The Pod \"one\" is invalid: spec.containers[0].image: Required value\n",
+   "code": 1
+  },
+  {
+   "cmd": "create -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: three\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "The Pod \"three\" is invalid: \n* spec.containers[0].name: Required value\n* spec.containers[0].image: Required value\n",
+   "code": 1
+  },
+  {
+   "cmd": "apply -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: bad\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n---\napiVersion: v1\nkind: Pod\nmetadata:\n  name: one\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n---\napiVersion: v1\nkind: Pod\nmetadata:\n  name: web\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "pod/web created\n",
+   "err": "Error from server (BadRequest): error when creating \"x.yaml\": Pod in version \"v1\" cannot be handled as a Pod: strict decoding error: unknown field \"spec.x\"\nError from server (Invalid): error when creating \"x.yaml\": Pod \"one\" is invalid: spec.containers[0].image: Required value\n",
+   "code": 1
+  },
+  {
+   "cmd": "apply -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "",
+   "err": "error: error when retrieving current configuration of:\nResource: \"/v1, Resource=pods\", GroupVersionKind: \"/v1, Kind=Pod\"\nName: \"\", Namespace: \"default\"\nfrom server for: \"x.yaml\": resource name may not be empty\n",
+   "code": 1
+  },
+  {
+   "cmd": "create -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "out": "pod/<unknown> created\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create namespace shop",
+   "out": "namespace/shop created\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "delete namespace shop",
+   "out": "namespace \"shop\" deleted\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create deployment web --image=nginx",
+   "out": "",
+   "err": "error: failed to create deployment: pods \"web\" already exists\n",
+   "code": 1
+  },
+  {
+   "cmd": "delete deployment web",
+   "out": "deployment.apps \"web\" deleted from default namespace\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "create job j --image=busybox",
+   "out": "job.batch/j created\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "delete job j",
+   "out": "job.batch \"j\" deleted from default namespace\n",
+   "err": "",
+   "code": 0
+  },
+  {
+   "cmd": "get nope",
+   "out": "",
+   "err": "error: the server doesn't have a resource type \"nope\"\n",
+   "code": 1
+  },
+  {
+   "cmd": "get pod nope",
+   "out": "",
+   "err": "Error from server (NotFound): pods \"nope\" not found\n",
+   "code": 1
+  },
+  {
+   "cmd": "get pods/nope",
+   "out": "",
+   "err": "Error from server (NotFound): pods \"nope\" not found\n",
+   "code": 1
+  },
+  {
+   "cmd": "describe pod nope",
+   "out": "",
+   "err": "Error from server (NotFound): Unable to list \"/v1, Resource=pods\": default \"pods\" not found\n",
+   "code": 1
+  },
+  {
+   "cmd": "delete pod a b",
+   "out": "",
+   "err": "Error from server (NotFound): pods \"a\" not found\nError from server (NotFound): pods \"b\" not found\n",
+   "code": 1
+  },
+  {
+   "cmd": "create job j --from=cronjob/nope",
+   "out": "",
+   "err": "Error from server (NotFound): cronjobs \"nope\" not found\n",
+   "code": 1
+  },
+  {
+   "cmd": "create job j --from=job/nope",
+   "out": "",
+   "err": "Error from server (NotFound): jobs \"nope\" not found\n",
+   "code": 1
+  },
+  {
+   "cmd": "explain nope",
+   "out": "",
+   "err": "the server doesn't have a resource type \"nope\"\n",
+   "code": 1
+  },
+  {
+   "cmd": "apply -f x.yaml",
+   "text": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: bad\n  labels:\n    app: web\nspec:\n  containers:\n    - name: web\n      image: nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n",
+   "exists": true,
+   "out": "",
+   "err": "Error from server (BadRequest): error when applying patch:\n{\"metadata\":{\"annotations\":{\"kubectl.kubernetes.io/last-applied-configuration\":\"{\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"Pod\\\",\\\"metadata\\\":{\\\"annotations\\\":{},\\\"labels\\\":{\\\"app\\\":\\\"web\\\"},\\\"name\\\":\\\"bad\\\",\\\"namespace\\\":\\\"default\\\"},\\\"spec\\\":{\\\"containers\\\":[{\\\"image\\\":\\\"nginx:1.27-alpine\\\",\\\"name\\\":\\\"web\\\",\\\"ports\\\":[{\\\"containerPort\\\":80}]}]}}\\n\"},\"labels\":{\"app\":\"web\"}},\"spec\":{\"$setElementOrder/containers\":[{\"name\":\"web\"}],\"containers\":[{\"image\":\"nginx:1.27-alpine\",\"name\":\"web\",\"ports\":[{\"containerPort\":80}]}]}}\nto:\nResource: \"/v1, Resource=pods\", GroupVersionKind: \"/v1, Kind=Pod\"\nName: \"bad\", Namespace: \"default\"\nfor: \"x.yaml\": error when patching \"x.yaml\": Pod in version \"v1\" cannot be handled as a Pod: strict decoding error: unknown field \"spec.x\"\n",
+   "code": 1
+  }
+ ],
+ "mistakes": {
+  "in1 1": "",
+  "in1 2": "error converting YAML to JSON: yaml: line 2: mapping values are not allowed in this context",
+  "in1 3": "error converting YAML to JSON: yaml: line 3: mapping values are not allowed in this context",
+  "in1 4": "error converting YAML to JSON: yaml: line 4: did not find expected key",
+  "in1 5": "error converting YAML to JSON: yaml: line 5: mapping values are not allowed in this context",
+  "in1 6": "",
+  "in1 7": "error converting YAML to JSON: yaml: line 6: did not find expected key",
+  "in1 8": "error converting YAML to JSON: yaml: line 8: did not find expected key",
+  "in1 9": "error converting YAML to JSON: yaml: line 9: mapping values are not allowed in this context",
+  "in1 10": "",
+  "in1 11": "",
+  "in1 12": "error converting YAML to JSON: yaml: line 11: did not find expected key",
+  "in1 13": "error converting YAML to JSON: yaml: line 15: did not find expected key",
+  "in1 14": "",
+  "in1 15": "",
+  "in1 16": "error converting YAML to JSON: yaml: line 15: did not find expected key",
+  "in1 17": "error converting YAML to JSON: yaml: line 17: did not find expected key",
+  "in1 18": "error converting YAML to JSON: yaml: line 18: did not find expected '-' indicator",
+  "in1 19": "error converting YAML to JSON: yaml: line 19: mapping values are not allowed in this context",
+  "in1 20": "error converting YAML to JSON: yaml: line 20: mapping values are not allowed in this context",
+  "in1 21": "error converting YAML to JSON: yaml: line 21: did not find expected '-' indicator",
+  "in1 22": "error converting YAML to JSON: yaml: line 22: mapping values are not allowed in this context",
+  "in1 23": "error converting YAML to JSON: yaml: line 22: did not find expected '-' indicator",
+  "in1 24": "error converting YAML to JSON: yaml: line 24: mapping values are not allowed in this context",
+  "in1 25": "error converting YAML to JSON: yaml: line 24: did not find expected key",
+  "in1 26": "",
+  "in1 27": "error converting YAML to JSON: yaml: line 26: did not find expected key",
+  "in2 1": "",
+  "in2 2": "error converting YAML to JSON: yaml: line 2: mapping values are not allowed in this context",
+  "in2 3": "error converting YAML to JSON: yaml: line 3: mapping values are not allowed in this context",
+  "in2 4": "error converting YAML to JSON: yaml: line 4: did not find expected key",
+  "in2 5": "error converting YAML to JSON: yaml: line 5: mapping values are not allowed in this context",
+  "in2 6": "",
+  "in2 7": "",
+  "in2 8": "error converting YAML to JSON: yaml: line 8: did not find expected key",
+  "in2 9": "error converting YAML to JSON: yaml: line 9: mapping values are not allowed in this context",
+  "in2 10": "",
+  "in2 11": "",
+  "in2 12": "",
+  "in2 13": "error converting YAML to JSON: yaml: line 15: did not find expected key",
+  "in2 14": "",
+  "in2 15": "",
+  "in2 16": "",
+  "in2 17": "error converting YAML to JSON: yaml: line 17: did not find expected key",
+  "in2 18": "error converting YAML to JSON: yaml: line 18: did not find expected '-' indicator",
+  "in2 19": "error converting YAML to JSON: yaml: line 19: mapping values are not allowed in this context",
+  "in2 20": "error converting YAML to JSON: yaml: line 20: mapping values are not allowed in this context",
+  "in2 21": "error converting YAML to JSON: yaml: line 21: did not find expected '-' indicator",
+  "in2 22": "error converting YAML to JSON: yaml: line 22: mapping values are not allowed in this context",
+  "in2 23": "error converting YAML to JSON: yaml: line 22: did not find expected key",
+  "in2 24": "error converting YAML to JSON: yaml: line 24: mapping values are not allowed in this context",
+  "in2 25": "error converting YAML to JSON: yaml: line 24: did not find expected '-' indicator",
+  "in2 26": "",
+  "in2 27": "",
+  "out1 4": "error converting YAML to JSON: yaml: line 5: mapping values are not allowed in this context",
+  "out1 5": "error converting YAML to JSON: yaml: line 4: did not find expected key",
+  "out1 6": "",
+  "out1 8": "error converting YAML to JSON: yaml: line 9: mapping values are not allowed in this context",
+  "out1 9": "error converting YAML to JSON: yaml: line 8: did not find expected key",
+  "out1 10": "",
+  "out1 11": "",
+  "out1 12": "error converting YAML to JSON: yaml: line 11: did not find expected key",
+  "out1 13": "error converting YAML to JSON: yaml: line 15: did not find expected key",
+  "out1 14": "",
+  "out1 15": "",
+  "out1 16": "error converting YAML to JSON: yaml: line 15: did not find expected key",
+  "out1 17": "error converting YAML to JSON: yaml: line 26: did not find expected '-' indicator",
+  "out1 18": "error converting YAML to JSON: yaml: line 17: did not find expected key",
+  "out1 19": "error converting YAML to JSON: yaml: line 18: did not find expected key",
+  "out1 20": "error converting YAML to JSON: yaml: line 19: did not find expected key",
+  "out1 21": "error converting YAML to JSON: yaml: line 22: mapping values are not allowed in this context",
+  "out1 22": "error converting YAML to JSON: yaml: line 21: did not find expected '-' indicator",
+  "out1 23": "error converting YAML to JSON: yaml: line 22: did not find expected key",
+  "out1 24": "error converting YAML to JSON: yaml: line 23: did not find expected '-' indicator",
+  "out1 25": "error converting YAML to JSON: yaml: line 24: did not find expected key",
+  "out1 26": "error converting YAML to JSON: yaml: line 25: did not find expected key",
+  "out1 27": "error converting YAML to JSON: yaml: line 26: did not find expected key",
+  "out2 4": "error converting YAML to JSON: yaml: line 5: mapping values are not allowed in this context",
+  "out2 5": "",
+  "out2 6": "",
+  "out2 8": "error converting YAML to JSON: yaml: line 9: mapping values are not allowed in this context",
+  "out2 9": "error converting YAML to JSON: yaml: line 11: did not find expected key",
+  "out2 10": "",
+  "out2 11": "",
+  "out2 12": "",
+  "out2 13": "error converting YAML to JSON: yaml: line 15: did not find expected key",
+  "out2 14": "",
+  "out2 15": "",
+  "out2 16": "",
+  "out2 17": "error converting YAML to JSON: yaml: line 26: did not find expected '-' indicator",
+  "out2 18": "error converting YAML to JSON: yaml: line 17: did not find expected key",
+  "out2 19": "error converting YAML to JSON: yaml: line 20: mapping values are not allowed in this context",
+  "out2 20": "error converting YAML to JSON: yaml: line 24: did not find expected key",
+  "out2 21": "error converting YAML to JSON: yaml: line 22: mapping values are not allowed in this context",
+  "out2 22": "error converting YAML to JSON: yaml: line 21: did not find expected '-' indicator",
+  "out2 23": "error converting YAML to JSON: yaml: line 22: did not find expected key",
+  "out2 24": "error converting YAML to JSON: yaml: line 23: did not find expected '-' indicator",
+  "out2 25": "",
+  "out2 26": "",
+  "out2 27": "",
+  "nocolon 1": "error converting YAML to JSON: yaml: line 2: mapping values are not allowed in this context",
+  "nocolon 2": "error converting YAML to JSON: yaml: line 3: could not find expected ':'",
+  "nocolon 3": "error converting YAML to JSON: yaml: line 4: could not find expected ':'",
+  "nocolon 4": "error converting YAML to JSON: yaml: line 5: mapping values are not allowed in this context",
+  "nocolon 5": "error converting YAML to JSON: yaml: line 6: could not find expected ':'",
+  "nocolon 6": "",
+  "nocolon 7": "error converting YAML to JSON: yaml: line 8: could not find expected ':'",
+  "nocolon 8": "error converting YAML to JSON: yaml: line 9: mapping values are not allowed in this context",
+  "nocolon 9": "error converting YAML to JSON: yaml: line 10: could not find expected ':'",
+  "nocolon 10": "error converting YAML to JSON: yaml: line 11: mapping values are not allowed in this context",
+  "nocolon 11": "",
+  "nocolon 12": "error converting YAML to JSON: yaml: line 13: could not find expected ':'",
+  "nocolon 13": "error converting YAML to JSON: yaml: line 14: mapping values are not allowed in this context",
+  "nocolon 14": "error converting YAML to JSON: yaml: line 15: mapping values are not allowed in this context",
+  "nocolon 15": "",
+  "nocolon 16": "error converting YAML to JSON: yaml: line 17: could not find expected ':'",
+  "nocolon 17": "error converting YAML to JSON: yaml: line 18: mapping values are not allowed in this context",
+  "nocolon 18": "error converting YAML to JSON: yaml: line 19: mapping values are not allowed in this context",
+  "nocolon 19": "error converting YAML to JSON: yaml: line 20: could not find expected ':'",
+  "nocolon 20": "error converting YAML to JSON: yaml: line 21: could not find expected ':'",
+  "nocolon 21": "error converting YAML to JSON: yaml: line 22: mapping values are not allowed in this context",
+  "nocolon 22": "error converting YAML to JSON: yaml: line 23: could not find expected ':'",
+  "nocolon 23": "error converting YAML to JSON: yaml: line 24: mapping values are not allowed in this context",
+  "nocolon 24": "error converting YAML to JSON: yaml: line 25: could not find expected ':'",
+  "nocolon 25": "error converting YAML to JSON: yaml: line 26: could not find expected ':'",
+  "nocolon 26": "",
+  "nocolon 27": "error converting YAML to JSON: yaml: line 28: could not find expected ':'",
+  "nospace 1": "error converting YAML to JSON: yaml: line 2: mapping values are not allowed in this context",
+  "nospace 2": "error converting YAML to JSON: yaml: line 3: could not find expected ':'",
+  "nospace 4": "error converting YAML to JSON: yaml: line 5: mapping values are not allowed in this context",
+  "nospace 6": "",
+  "nospace 8": "error converting YAML to JSON: yaml: line 9: mapping values are not allowed in this context",
+  "nospace 11": "",
+  "nospace 15": "",
+  "nospace 18": "error converting YAML to JSON: yaml: line 19: mapping values are not allowed in this context",
+  "nospace 19": "error converting YAML to JSON: yaml: line 20: could not find expected ':'",
+  "nospace 21": "error converting YAML to JSON: yaml: line 22: mapping values are not allowed in this context",
+  "nospace 22": "error converting YAML to JSON: yaml: line 23: could not find expected ':'",
+  "nospace 23": "error converting YAML to JSON: yaml: line 24: mapping values are not allowed in this context",
+  "nospace 24": "error converting YAML to JSON: yaml: line 25: could not find expected ':'",
+  "nospace 26": "",
+  "nospace 27": "error converting YAML to JSON: yaml: line 28: could not find expected ':'",
+  "nodash 18": "error converting YAML to JSON: yaml: line 19: mapping values are not allowed in this context",
+  "nodash 21": "error converting YAML to JSON: yaml: line 22: mapping values are not allowed in this context",
+  "nodash 23": "error converting YAML to JSON: yaml: line 22: did not find expected '-' indicator",
+  "nodash 26": "",
+  "dashin 18": "error converting YAML to JSON: yaml: line 19: mapping values are not allowed in this context",
+  "dashin 21": "error converting YAML to JSON: yaml: line 22: mapping values are not allowed in this context",
+  "dashin 23": "error converting YAML to JSON: yaml: line 22: did not find expected '-' indicator",
+  "dashin 26": "",
+  "tab 4": "error converting YAML to JSON: yaml: line 4: found character that cannot start any token",
+  "tab 5": "error converting YAML to JSON: yaml: line 5: found a tab character that violates indentation",
+  "tab 6": "error converting YAML to JSON: yaml: line 6: found character that cannot start any token",
+  "tab 8": "error converting YAML to JSON: yaml: line 8: found character that cannot start any token",
+  "tab 9": "error converting YAML to JSON: yaml: line 9: found a tab character that violates indentation",
+  "tab 10": "error converting YAML to JSON: yaml: line 10: found character that cannot start any token",
+  "tab 11": "error converting YAML to JSON: yaml: line 11: found character that cannot start any token",
+  "tab 12": "error converting YAML to JSON: yaml: line 12: found a tab character that violates indentation",
+  "tab 13": "error converting YAML to JSON: yaml: line 13: found character that cannot start any token",
+  "tab 14": "error converting YAML to JSON: yaml: line 14: found character that cannot start any token",
+  "tab 15": "error converting YAML to JSON: yaml: line 15: found character that cannot start any token",
+  "tab 16": "error converting YAML to JSON: yaml: line 16: found a tab character that violates indentation",
+  "tab 17": "error converting YAML to JSON: yaml: line 17: found character that cannot start any token",
+  "tab 18": "error converting YAML to JSON: yaml: line 18: found character that cannot start any token",
+  "tab 19": "error converting YAML to JSON: yaml: line 19: found a tab character that violates indentation",
+  "tab 20": "error converting YAML to JSON: yaml: line 20: found a tab character that violates indentation",
+  "tab 21": "error converting YAML to JSON: yaml: line 21: found character that cannot start any token",
+  "tab 22": "error converting YAML to JSON: yaml: line 22: found a tab character that violates indentation",
+  "tab 23": "error converting YAML to JSON: yaml: line 23: found character that cannot start any token",
+  "tab 24": "error converting YAML to JSON: yaml: line 24: found a tab character that violates indentation",
+  "tab 25": "error converting YAML to JSON: yaml: line 25: found a tab character that violates indentation",
+  "tab 26": "error converting YAML to JSON: yaml: line 26: found character that cannot start any token",
+  "tab 27": "error converting YAML to JSON: yaml: line 27: found a tab character that violates indentation",
+  "quote 1": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "quote 2": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "quote 4": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "quote 6": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "quote 8": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "quote 11": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "quote 15": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "quote 18": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "quote 19": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "quote 21": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "quote 22": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "quote 23": "error converting YAML to JSON: yaml: line 28: found unexpected end of stream",
+  "quote 24": "error converting YAML to JSON: yaml: line 28: found unexpected end of stream",
+  "quote 26": "error converting YAML to JSON: yaml: line 28: found unexpected end of stream",
+  "quote 27": "error converting YAML to JSON: yaml: line 28: found unexpected end of stream",
+  "addcolon 1": "error converting YAML to JSON: yaml: mapping values are not allowed in this context",
+  "addcolon 2": "error converting YAML to JSON: yaml: line 2: mapping values are not allowed in this context",
+  "addcolon 4": "error converting YAML to JSON: yaml: line 4: mapping values are not allowed in this context",
+  "addcolon 6": "error converting YAML to JSON: yaml: line 6: mapping values are not allowed in this context",
+  "addcolon 8": "error converting YAML to JSON: yaml: line 8: mapping values are not allowed in this context",
+  "addcolon 11": "error converting YAML to JSON: yaml: line 11: mapping values are not allowed in this context",
+  "addcolon 15": "error converting YAML to JSON: yaml: line 15: mapping values are not allowed in this context",
+  "addcolon 18": "error converting YAML to JSON: yaml: line 18: mapping values are not allowed in this context",
+  "addcolon 19": "error converting YAML to JSON: yaml: line 19: mapping values are not allowed in this context",
+  "addcolon 21": "error converting YAML to JSON: yaml: line 21: mapping values are not allowed in this context",
+  "addcolon 22": "error converting YAML to JSON: yaml: line 22: mapping values are not allowed in this context",
+  "addcolon 23": "error converting YAML to JSON: yaml: line 23: mapping values are not allowed in this context",
+  "addcolon 24": "error converting YAML to JSON: yaml: line 24: mapping values are not allowed in this context",
+  "addcolon 26": "error converting YAML to JSON: yaml: line 26: mapping values are not allowed in this context",
+  "addcolon 27": "error converting YAML to JSON: yaml: line 27: mapping values are not allowed in this context",
+  "drop 1": "",
+  "drop 2": "",
+  "drop 3": "error converting YAML to JSON: yaml: line 3: mapping values are not allowed in this context",
+  "drop 4": "",
+  "drop 5": "error converting YAML to JSON: yaml: line 5: mapping values are not allowed in this context",
+  "drop 6": "",
+  "drop 7": "",
+  "drop 8": "",
+  "drop 9": "error converting YAML to JSON: yaml: line 9: mapping values are not allowed in this context",
+  "drop 10": "",
+  "drop 11": "",
+  "drop 12": "",
+  "drop 13": "error converting YAML to JSON: yaml: line 14: did not find expected key",
+  "drop 14": "",
+  "drop 15": "",
+  "drop 16": "",
+  "drop 17": "error converting YAML to JSON: yaml: line 25: did not find expected '-' indicator",
+  "drop 18": "",
+  "drop 19": "",
+  "drop 20": "error converting YAML to JSON: yaml: line 20: mapping values are not allowed in this context",
+  "drop 21": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "drop 22": "",
+  "drop 23": "",
+  "drop 24": "",
+  "drop 25": "error converting YAML to JSON: yaml: line 24: did not find expected key",
+  "drop 26": "",
+  "drop 27": "",
+  "adddash 1": "error converting YAML to JSON: yaml: line 1: did not find expected '-' indicator",
+  "adddash 2": "error converting YAML to JSON: yaml: line 1: did not find expected key",
+  "adddash 3": "error converting YAML to JSON: yaml: line 2: did not find expected key",
+  "adddash 4": "error converting YAML to JSON: yaml: line 4: did not find expected '-' indicator",
+  "adddash 5": "error converting YAML to JSON: yaml: line 4: did not find expected key",
+  "adddash 6": "",
+  "adddash 7": "error converting YAML to JSON: yaml: line 6: did not find expected key",
+  "adddash 8": "error converting YAML to JSON: yaml: line 8: did not find expected '-' indicator",
+  "adddash 9": "error converting YAML to JSON: yaml: line 8: did not find expected key",
+  "adddash 10": "",
+  "adddash 11": "",
+  "adddash 12": "error converting YAML to JSON: yaml: line 11: did not find expected key",
+  "adddash 13": "error converting YAML to JSON: yaml: line 15: did not find expected '-' indicator",
+  "adddash 14": "",
+  "adddash 15": "",
+  "adddash 16": "error converting YAML to JSON: yaml: line 15: did not find expected key",
+  "adddash 17": "error converting YAML to JSON: yaml: line 26: did not find expected '-' indicator",
+  "adddash 19": "error converting YAML to JSON: yaml: line 18: did not find expected key",
+  "adddash 20": "error converting YAML to JSON: yaml: line 19: did not find expected key",
+  "adddash 22": "error converting YAML to JSON: yaml: line 21: did not find expected key",
+  "adddash 24": "error converting YAML to JSON: yaml: line 23: did not find expected key",
+  "adddash 25": "error converting YAML to JSON: yaml: line 24: did not find expected key",
+  "adddash 27": ""
+ }
+}

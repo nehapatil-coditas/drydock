@@ -94,7 +94,7 @@ function docker(args) {
 
 // ---- kubectl
 
-function distance(a, b, [swap, sub, ins, del] = [1, 1, 1, 1]) {
+export function distance(a, b, [swap, sub, ins, del] = [1, 1, 1, 1]) {
   const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (__, j) => (i ? (j ? 0 : i * del) : j * ins)));
   for (let i = 1; i <= a.length; i++) {
     for (let j = 1; j <= b.length; j++) {
@@ -106,6 +106,7 @@ function distance(a, b, [swap, sub, ins, del] = [1, 1, 1, 1]) {
 }
 const NEED = "error: You must provide one or more resources by argument or filename.\nExample resource specifications include:\n   '-f rsrc.yaml'\n   '--filename=rsrc.json'\n   '<resource> <name>'\n   '<resource>'";
 const see = (p) => `\nSee 'kubectl ${p} -h' for help and examples`;
+const CREATE_SERVICE = 'Create a service using a specified subcommand.\n\nAliases:\nservice, svc\n\nAvailable Commands:\n  clusterip      Create a ClusterIP service\n  externalname   Create an ExternalName service\n  loadbalancer   Create a LoadBalancer service\n  nodeport       Create a NodePort service\n\nUsage:\n  kubectl create service [flags] [options]\n\nUse "kubectl create service <command> --help" for more information about a given command.\nUse "kubectl options" for a list of global command-line options (applies to all commands).';
 function kubectl(args) {
   const first = scan(args, options(`${KUBECTL.global} help h`), { stop: true });
   if (first.bad) return bad(`error: ${pflag(first.bad)}\nSee 'kubectl --help' for usage.`);
@@ -125,9 +126,17 @@ function kubectl(args) {
     path = `${verb} ${alias}`;
     const at = rest.indexOf(word);
     rest = [...rest.slice(0, at), ...rest.slice(at + 1)];
+    if (alias === 'service') {
+      const type = rest.find((a) => a[0] !== '-');
+      if (!type) return bad(CREATE_SERVICE, 1);
+      if (!['clusterip', 'externalname', 'loadbalancer', 'nodeport'].includes(type)) return bad(`error: unknown command "${type}"${see('create service')}`);
+      path += ` ${type}`;
+      const k = rest.indexOf(type);
+      rest = [...rest.slice(0, k), ...rest.slice(k + 1)];
+    }
     if (alias === 'secret') {
       const type = rest.find((a) => a[0] !== '-');
-      if (!type) return bad(`Create a secret with specified type.\n\nAvailable Commands:\n  docker-registry   Create a secret for use with a Docker registry\n  generic           Create a secret from a local file, directory, or literal value\n  tls               Create a TLS secret`, 1);
+      if (!type) return bad(`Create a secret with specified type.\n\n A docker-registry type secret is for accessing a container registry.\n\n A generic type secret indicate an Opaque secret type.\n\n A tls type secret holds TLS certificate and its associated key.\n\nAvailable Commands:\n  docker-registry   Create a secret for use with a Docker registry\n  generic           Create a secret from a local file, directory, or literal value\n  tls               Create a TLS secret\n\nUsage:\n  kubectl create secret (docker-registry | generic | tls) [options]\n\nUse "kubectl create secret <command> --help" for more information about a given command.\nUse "kubectl options" for a list of global command-line options (applies to all commands).`, 1);
       if (!['generic', 'tls', 'docker-registry'].includes(type)) return bad(`error: unknown command "${type}"${see('create secret')}`);
       path += ` ${type}`;
       const k = rest.indexOf(type);
@@ -161,7 +170,9 @@ function kubectl(args) {
     autoscale: () => flags('max') ?? (n || file ? null : NEED),
     run: () => flags('image') ?? (n ? null : `error: NAME is required for run${see('run')}`),
     'create deployment': () => flags('image') ?? one(),
-    'create configmap': one, 'create namespace': one, 'create secret generic': one,
+    'create configmap': one, 'create namespace': one, 'create secret generic': one, 'create job': one, 'create ingress': one,
+    'create cronjob': () => flags('image', 'schedule') ?? one(),
+    'create service clusterip': one, 'create service nodeport': one, 'create service loadbalancer': one,
     'set image': () => (n || file ? null : NEED), 'set env': () => (n || file ? null : 'error: one or more resources must be specified as <resource> <name> or <resource>/<name>'), 'set resources': () => (n || file ? null : NEED),
     exec: () => (!n && !file ? 'error: pod, type/name or --filename must be specified' : tail.length ? null : n > 1 ? `error: exec [POD] [COMMAND] is not supported anymore. Use exec [POD] -- [COMMAND] instead${see('exec')}` : 'error: you must specify at least one command for the container'),
     patch: () => (has('p', 'patch', 'patch-file') ? (n || file ? null : NEED) : 'error: must specify --patch or --patch-file containing the contents of the patch'),
@@ -209,7 +220,7 @@ function git(args) {
 
 // ---- Terraform
 
-export const box = (kind, title, text = '') => `╷\n│ ${kind}: ${title}\n│ \n${text ? `${text.split('\n').map((l) => `│ ${l}`).join('\n')}\n` : ''}╵`;
+export const box = (kind, title, text = '') => `╷\n${`${kind}: ${title}`.split('\n').map((l) => `│ ${l}`).join('\n')}\n│ \n${text ? `${text.split('\n').map((l) => `│ ${l}`).join('\n')}\n` : ''}╵`;
 function terraform(args) {
   const [cmd, ...given] = args;
   if (!cmd || /^--?(help|h)$/.test(cmd)) return { out: `Usage: terraform [global options] <subcommand> [args]\n\nThe available commands for execution are listed below.\n\n  ${list(TERRAFORM.all).join('\n  ')}\n`, err: '', code: cmd ? 0 : 127 };

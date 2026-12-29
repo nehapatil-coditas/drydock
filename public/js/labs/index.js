@@ -1,6 +1,8 @@
 import { linuxLabs, gitLabs } from './foundations.js';
 import { dockerLabs, k8sLabs, APPS } from './containers.js';
 import { cicdLabs, terraformLabs, monitoringLabs, cartFiles, httpMetrics, promService } from './delivery.js';
+import { writeLabs } from './terraform.js';
+import { withWriting } from './kubernetes.js';
 import { incidents as drills } from './incidents.js';
 import { awsLabs, awsIncidents } from './aws.js';
 import { World } from '../sim/world.js';
@@ -12,10 +14,10 @@ export const TRACKS = [
   { id: 'linux', name: 'Linux', blurb: 'Files, permissions, logs and services', labs: linuxLabs },
   { id: 'git', name: 'Git', blurb: 'Commits, conflicts, undo and teamwork', labs: gitLabs },
   { id: 'docker', name: 'Docker', blurb: 'Images, networks, volumes and Compose', labs: dockerLabs },
-  { id: 'kubernetes', name: 'Kubernetes', blurb: 'Deployments, Services, config and rollouts', labs: k8sLabs },
+  { id: 'kubernetes', name: 'Kubernetes', blurb: 'Writing YAML, Deployments, Services, storage and Jobs', labs: withWriting(k8sLabs) },
   { id: 'cicd', name: 'CI/CD', blurb: 'Pipelines, gates and delivery', labs: cicdLabs },
   { id: 'aws', name: 'AWS', blurb: 'Access, files, servers, networks and functions', labs: awsLabs },
-  { id: 'terraform', name: 'Terraform', blurb: 'Plans, state, imports and refactoring', labs: terraformLabs },
+  { id: 'terraform', name: 'Terraform', blurb: 'Writing code, plans, state and refactoring', labs: [terraformLabs[0], ...writeLabs, ...terraformLabs.slice(1)] },
   { id: 'monitoring', name: 'Monitoring', blurb: 'PromQL and alerts worth waking up for', labs: monitoringLabs },
 ];
 for (const t of TRACKS) for (const l of t.labs) l.track = t.id;

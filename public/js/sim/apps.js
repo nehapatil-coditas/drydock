@@ -5,7 +5,7 @@ export const HUB = {
   'node:22': { size: 1120e6 }, 'node:22-slim': { size: 226e6 }, 'node:22-alpine': { size: 155e6 },
   'python:3.12': { size: 1020e6 }, 'python:3.12-slim': { size: 124e6 }, 'golang:1.23': { size: 840e6 },
   'alpine:3.20': { size: 7.8e6 }, 'ubuntu:24.04': { size: 78e6 }, 'busybox:1.36': { size: 4.3e6 },
-  'nginx:1.27': { size: 192e6, app: 'nginx' }, 'nginx:1.27-alpine': { size: 48e6, app: 'nginx' }, 'nginx:1.26-alpine': { size: 47e6, app: 'nginx' },
+  'nginx:1.27': { size: 192e6, app: 'nginx' }, 'nginx:1.26': { size: 188e6, app: 'nginx' }, 'nginx:1.27-alpine': { size: 48e6, app: 'nginx' }, 'nginx:1.26-alpine': { size: 47e6, app: 'nginx' },
   'postgres:16': { size: 432e6, app: 'postgres' }, 'postgres:16-alpine': { size: 275e6, app: 'postgres' },
   'redis:7': { size: 117e6, app: 'redis' }, 'redis:7-alpine': { size: 41e6, app: 'redis' },
 };
