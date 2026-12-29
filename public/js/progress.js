@@ -1,7 +1,7 @@
 // Progress lives in this browser only. Everything read back in is validated, because files can be edited by hand.
 export const VERSION = 1;
 export const LIMITS = { bytes: 400_000, actions: 300, sessions: 6, text: 20_000 };
-const KEY = 'drydock';
+const KEY = 'drydock'; // The site's first name. Changing it would lose the progress people already have.
 
 export const empty = () => ({ version: VERSION, labs: {}, sessions: {}, lessons: {} });
 

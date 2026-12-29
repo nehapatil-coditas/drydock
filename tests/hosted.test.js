@@ -6,7 +6,7 @@ import { createApp } from '../server/index.js';
 import { visitorLimiter } from '../server/security.js';
 
 const PORT = 46236;
-const HOST = 'drydock.coditas.app';
+const HOST = 'devops-by-doing.coditas.app';
 const app = createApp({ port: PORT, log: () => {}, publicUrl: `https://${HOST}`, perMinute: 30 });
 test.before(() => new Promise((r) => { app.server.listen(PORT, '127.0.0.1', r); }));
 test.after(() => app.close());

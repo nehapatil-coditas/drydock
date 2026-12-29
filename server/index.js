@@ -54,7 +54,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const app = createApp({ port, log, publicUrl });
   app.server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `Port ${port} is already in use. Set another one with the PORT environment variable.` : `Could not start: ${e.message}`); process.exit(1); });
   app.server.listen(port, '127.0.0.1', () => {
-    console.log(`Drydock is running at ${publicUrl ?? `http://localhost:${port}`}`);
+    console.log(`DevOps by Doing is running at ${publicUrl ?? `http://localhost:${port}`}`);
     log('info', 'started', { port, ...(publicUrl ? { hosted: publicUrl } : {}) });
   });
   const stop = async () => { await app.close(); process.exit(0); };

@@ -23,7 +23,7 @@ export function lessonPage(app, id, { store, next, scene }) {
     ${p.table ? `<dl class="ref">${p.table.map(([a, b]) => `<div><dt><code>${esc(a)}</code></dt><dd>${rich(b)}</dd></div>`).join('')}</dl>` : ''}
     ${p.code ? `<pre tabindex="0">${esc(p.code)}</pre>` : ''}${(p.tries ?? []).map((t) => example(n++, t.cmd)).join('')}${(p.after ?? []).map((x) => `<p>${rich(x)}</p>`).join('')}</section>`;
 
-  document.title = `${l.title} - Drydock`;
+  document.title = `${l.title} - DevOps by Doing`;
   app.innerHTML = `<div class="wrap lesson t-${track?.id ?? 'start'} ${l.view ? '' : 'plain'}"><article>
     <p class="crumb"><a href="#/">Learn</a> / ${esc(track?.name ?? 'Start here')}</p><h1>${esc(l.title)}</h1><p class="goal">${rich(l.goal)}</p>${scene ? `<p class="watch"><a href="#/how/${scene.id}" data-testid="lesson-scene-link">Watch it first: ${esc(scene.title)}</a></p>` : ''}
     ${l.view ? '<p class="quiet">Press Run on each example. You can also change the command first.</p>' : ''}

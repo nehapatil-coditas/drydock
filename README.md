@@ -1,4 +1,4 @@
-# Drydock
+# DevOps by Doing
 
 A hands-on DevOps playground. You type real commands into a terminal in the browser, and a live diagram shows what they change.
 
@@ -6,7 +6,7 @@ A hands-on DevOps playground. You type real commands into a terminal in the brow
 - 9 simulations of how things work: choose what goes wrong, guess how it ends, and watch what happens
 - 32 guided labs: Linux, Git, Docker, Kubernetes, CI/CD, AWS, Terraform and monitoring, from beginner to advanced. The commands you need are listed and explained next to the terminal
 - 14 incidents: something is broken, you get the page and a terminal, and any fix that works counts
-- A sandbox with every tool, where Drydock can break something for you to find, and a searchable reference of words and commands
+- A sandbox with every tool, where the site can break something for you to find, and a searchable reference of words and commands
 - Diagrams you can use: click an item to get the command that inspects it, or send test traffic through a Kubernetes Service
 
 ## Start

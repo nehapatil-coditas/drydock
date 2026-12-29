@@ -532,7 +532,7 @@ export function makeService(name, o = {}) {
   return { name, desc: `${name} service`, state: 'active', enabled: true, user: 'root', log: [], ...o };
 }
 
-const HELP = `Drydock shell. Everything below runs against a simulated system, so nothing you do can break your machine.
+const HELP = `Practice shell. Everything below runs against a simulated system, so nothing you do can break your machine.
 
 Files      ls cd pwd cat head tail less tree find mkdir touch cp mv rm chmod chown stat diff edit
 Text       grep sed awk sort uniq cut wc tr tee xargs echo printf base64

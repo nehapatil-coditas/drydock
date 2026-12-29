@@ -14,7 +14,7 @@ export function scenePage(app, scene, { links }) {
   let timer = null;
   let moving = [];
   let guess = null;
-  document.title = `${scene.title} - Drydock`;
+  document.title = `${scene.title} - DevOps by Doing`;
   app.innerHTML = `<div class="wrap how t-${scene.track}"><p class="crumb"><a href="#/how">Simulations</a></p><h1>${esc(scene.title)}</h1><p class="goal">${esc(scene.goal)}</p>
     <div class="choices">${scene.choices.map((c) => `<fieldset class="choice"><legend>${esc(c.label)}</legend><div>${c.options.map(([v, t]) => `<button type="button" data-c="${c.id}" data-v="${v}" data-testid="how-${c.id}-${v}">${esc(t)}</button>`).join('')}</div></fieldset>`).join('')}</div>
     <div class="stage" id="stage" role="group" aria-label="Picture of the system"></div>

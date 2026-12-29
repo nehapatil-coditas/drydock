@@ -45,7 +45,7 @@ export function drawShip(groups, isDone, loading = []) {
       <path class="bridge" d="M912 350V216h84v134z"/><path class="bridge top" d="M900 200h112v18H900z"/>
       <path class="glass" d="M922 230h64v18h-64zM922 262h14v14h-14zM946 262h14v14h-14zM970 262h14v14h-14z"/>
       <path class="funnel" d="M934 200v-42h36v42z"/><path class="stripe" d="M934 168h36v10h-36z"/>
-      <text class="name" x="250" y="410">DRYDOCK</text>
+      <text class="name" x="250" y="410">DEVOPS BY DOING</text>
       ${boxes}
     </g></g>
     <g clip-path="url(#dock)"><g class="sea"><path class="water" d="M-80 0q40 -8 80 0${'t80 0'.repeat(20)}V200H-80z"/></g></g>
