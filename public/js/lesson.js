@@ -3,7 +3,7 @@ import { lessonFor, lessonWorld, trackOf } from './learn/index.js';
 import { KIT } from './learn/kit.js';
 import { drawView, sendTraffic, viewName, esc } from './viz.js';
 import { play } from './sound.js';
-import { drawing } from './how/art.js';
+import { pic } from './live.js';
 
 export const rich = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
 const where = (w) => (w.cwd === w.env.HOME ? '~' : w.cwd.replace(`${w.env.HOME}/`, '~/'));
@@ -28,6 +28,7 @@ export function lessonPage(app, id, { store, next, scene }) {
   document.title = `${l.title} - DevOps by Doing`;
   app.innerHTML = `<div class="wrap lesson t-${track?.id ?? 'start'}"><article>
     <p class="crumb"><a href="#/">Learn</a> / ${esc(track?.name ?? 'Start here')}</p><h1>${esc(l.title)}</h1><p class="goal">${rich(l.goal)}</p>${scene ? `<p class="watch"><a href="#/how/${scene.id}" data-testid="lesson-scene-link">Watch it first: ${esc(scene.title)}</a></p>` : ''}
+    <div class="gauge" role="progressbar" aria-label="This lesson" aria-valuemin="0" aria-valuemax="${tries.length + l.quiz.length}"><div>${'<i></i>'.repeat(tries.length + l.quiz.length)}</div><span></span></div>
     ${l.view ? '<p class="quiet">Press Run on each example. You can also change the command first.</p>' : ''}
     ${l.parts.map(part).join('')}
     ${KIT[id] ? `<section id="kit"><h2>Commands for the lab</h2><p>You do not have to memorise them. The same list stands next to the terminal in the lab. Replace the words in CAPITALS with your own.</p>${kitList(id)}</section>` : ''}
@@ -35,7 +36,7 @@ export function lessonPage(app, id, { store, next, scene }) {
     <section id="quiz"><h2>Check yourself</h2>${l.quiz.map((q, i) => `<fieldset data-q="${i}"><legend>${rich(q.q)}</legend>${q.a.map((a, j) => `<button type="button" data-a="${j}" aria-pressed="false" data-testid="lesson-answer-${i}-${j}">${rich(a)}</button>`).join('')}<p class="why" role="status"></p></fieldset>`).join('')}</section>
     <section class="onward" id="onward"></section></article>
     ${l.view ? `<aside aria-label="Live diagram"><h2>${viewName(l.view)}, live</h2><div class="view" tabindex="0"></div><p class="quiet">Try anything else on this system:</p>${example('free', '')}</aside>` : ''}
-    ${journey ? `<aside aria-label="The journey in pictures"><h2>From an idea to your users</h2><ol class="journey">${journey.journey.map(([name, text, kind, says, topic, sim]) => `<li class="t-${topic}"><a href="#/how/${sim}" data-testid="journey-${sim}"><i class="place is-ok">${drawing(kind, ['ok', says], {})}</i><span><b>${esc(name)}</b>${esc(text)}</span></a></li>`).join('')}</ol><p class="quiet">Choose a step to watch how it works.</p></aside>` : ''}</div>`;
+    ${journey ? `<aside aria-label="The journey in pictures"><h2>From an idea to your users</h2><ol class="journey">${journey.journey.map(([name, text, kind, says, topic, sim]) => `<li class="t-${topic}"><a href="#/how/${sim}" data-testid="journey-${sim}">${pic(kind, says)}<span><b>${esc(name)}</b>${esc(text)}</span></a></li>`).join('')}</ol><p class="quiet">Choose a step to watch how it works.</p></aside>` : ''}</div>`;
 
   function onward() {
     const done = store.learned(id);
@@ -48,6 +49,18 @@ export function lessonPage(app, id, { store, next, scene }) {
 
   // ---- questions
   const right = new Set();
+  const ran = new Set();
+  // The strip at the top fills with every example that ran and every right answer.
+  function gauge() {
+    const box = $('.gauge');
+    const all = tries.length + l.quiz.length;
+    const n = store.learned(id) && !ran.size && !right.size ? all : ran.size + right.size;
+    [...box.firstChild.children].forEach((x, i) => { x.className = i < n ? 'is-full' : ''; });
+    box.classList.toggle('is-done', n === all);
+    box.setAttribute('aria-valuenow', n);
+    box.lastChild.textContent = `${n} of ${all}`;
+  }
+  gauge();
   $('#quiz').onclick = (e) => {
     const b = e.target.closest('[data-a]');
     if (!b) return;
@@ -57,6 +70,7 @@ export function lessonPage(app, id, { store, next, scene }) {
     box.querySelectorAll('[data-a]').forEach((x) => { x.className = x === b ? (ok ? 'yes' : 'no') : ''; x.setAttribute('aria-pressed', String(x === b)); });
     $('.why', box).innerHTML = ok ? `<b>Right.</b> ${rich(q.why)}` : '<b>Not quite.</b> Try another answer.';
     if (ok) right.add(box.dataset.q); else right.delete(box.dataset.q);
+    gauge();
     const finished = right.size === l.quiz.length && !store.learned(id);
     play(finished ? 'win' : ok ? 'step' : 'error');
     if (finished) { store.learn(id); onward(); }
@@ -105,6 +119,8 @@ export function lessonPage(app, id, { store, next, scene }) {
       if (!same) $('button', say).onclick = () => { input.value = tries[i].cmd; fit(input); run(box); input.focus(); };
       box.append(say);
       box.classList.add('ran');
+      ran.add(i);
+      gauge();
       if (narrow.matches) box.after(aside);
     } else { input.value = ''; fit(input); }
     play(r.code && !(same && tries[i].fails) ? 'error' : 'run');

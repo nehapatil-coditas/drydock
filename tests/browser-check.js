@@ -57,7 +57,7 @@ async function solveByTyping() {
   await p.keyboard.press('Tab');
   assert.equal(await p.$eval(T('terminal-input'), (e) => e.value), 'cat config/');
   await go(p, '#/progress');
-  assert.match(await text(p, '#app'), /Linux1 of 4/);
+  assert.match(await text(p, '#app'), /Linux1 of 8/);
 }
 
 async function incident() {
@@ -107,10 +107,15 @@ const lessons = (part) => async () => {
     if (l.view) assert.doesNotMatch(await text(p, 'aside .view'), /could not be drawn|undefined|\[object/, `${l.id} diagram`);
     for (const [i, q] of l.quiz.entries()) for (const j of [(q.right + 1) % q.a.length, q.right]) await p.click(T(`lesson-answer-${i}-${j}`));
     assert.match(await text(p, '#onward'), /Lesson learned/, l.id);
+    assert.ok(await p.$eval('.gauge', (e) => e.matches('.is-done') && e.getAttribute('aria-valuenow') === e.getAttribute('aria-valuemax')), `${l.id}: the strip is full`);
     if (['linux-files', 'k8s-service', 'git-first', 'start-devops', 'aws-vpc', 'ci-first'].includes(l.id)) { await p.evaluate(() => scrollTo(0, 500)); await p.screenshot({ path: join(shots, `lesson-${l.id}.png`) }); await p.screenshot({ path: join(shots, `lesson-${l.id}-full.png`), fullPage: true }); }
   }
   await go(p, '#/progress');
   assert.ok((await text(p, '#app')).includes(`Learned${mine.length} of ${LESSONS.length}`));
+  assert.equal((await p.$$('.yard a')).length, LESSONS.length + ALL.length, 'every lesson and lab has a container');
+  assert.equal((await p.$$('.yard a.done')).length, mine.length);
+  await p.hover('.yard a.done');
+  assert.match(await text(p, '#info'), /, done$/);
   if (part) return;
   await go(p, '#/learn/linux-files');
   await p.click(T('lesson-command-2'), { clickCount: 3 });
@@ -297,11 +302,42 @@ async function loadAndTraffic() {
   await p.waitForFunction(() => !document.querySelector('.ship.loading') && !document.querySelector('[data-id="k8s-service"]').hasAttribute('transform'));
 }
 
+// The shop on the home page: crash copies, with and without repair, and pictures that react.
+async function shop() {
+  const p = await open(1366, 820);
+  await go(p, '');
+  await p.$eval('.shop', (e) => e.scrollIntoView());
+  const says = (re) => p.waitForFunction((r) => new RegExp(r).test(document.querySelector('.shop-say').textContent), { timeout: 9000 }, re);
+  await p.waitForSelector('.shop-req');
+  await p.click(T('shop-copy-1'));
+  await says('web-2 crashed');
+  await p.waitForSelector('.shop-strip .is-bad');
+  await p.screenshot({ path: join(shots, 'shop.png') });
+  await says('balancer noticed');
+  await says('It starts a new one');
+  await says('All three copies are running');
+  await p.click(T('shop-repair-off'));
+  for (const i of [0, 1, 2]) await p.click(T(`shop-copy-${i}`));
+  await says('the shop is down');
+  await p.click(T('shop-copy-0'));
+  await says('web-1 is running again');
+  await p.click(T('shop-pause'));
+  const held = await text(p, T('shop-count'));
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.equal(await text(p, T('shop-count')), held, 'Pause stops the shop');
+  await p.hover(T('topic-cicd'));
+  assert.ok(await p.$('.topic.t-cicd .is-live .smoke'), 'the factory works while the pointer is on it');
+  await p.hover('.shop h2');
+  assert.equal(await p.$('.is-live'), null);
+}
 async function reducedMotion() {
   const p = await open(1366, 820);
   await p.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   await go(p, '');
   assert.equal(await p.evaluate(() => document.getAnimations().length), 0, 'nothing moves on the home page');
+  await p.click(T('shop-copy-0'));
+  await p.waitForSelector('.shop-strip .is-ok');
+  assert.equal(await p.evaluate(() => document.querySelector('.shop-req') === null && document.getAnimations().length), 0, 'nothing moves in the shop');
   await go(p, '#/lab/k8s-service');
   while (!(await p.$('.win'))) { await p.click(T('lab-solution-button')); await p.click(T('lab-run-solution-button')); }
   await p.click(T('view-send-traffic-button'));
@@ -356,7 +392,7 @@ async function flooded() {
   }
 }
 
-const all = { lessons1: lessons(0), lessons2: lessons(1), simulations, simsPhone1: simulationsPhone(0), simsPhone2: simulationsPhone(1), simsPhone3: simulationsPhone(2), everyLab, homePage, firstVisit, motionAndSound, touch, loadAndTraffic, reducedMotion, flooded, solveByTyping, incident, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
+const all = { lessons1: lessons(0), lessons2: lessons(1), simulations, simsPhone1: simulationsPhone(0), simsPhone2: simulationsPhone(1), simsPhone3: simulationsPhone(2), everyLab, homePage, firstVisit, motionAndSound, touch, loadAndTraffic, reducedMotion, shop, flooded, solveByTyping, incident, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
 // Names after the command run only those parts.
 const names = process.argv.slice(2);
 const jobs = Object.fromEntries(Object.entries(all).filter(([n]) => !names.length || names.includes(n)));

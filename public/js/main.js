@@ -5,10 +5,11 @@ import { drawShip, runShip } from './ship.js';
 import { play } from './sound.js';
 import { Terminal } from './terminal.js';
 import { REFERENCE } from './reference.js';
-import { LESSONS, PATH, START, lessonFor } from './learn/index.js';
+import { LESSONS, PATH, START, lessonFor, trackOf } from './learn/index.js';
 import { WORDS } from './learn/words.js';
 import { SCENES, sceneFor, sceneOf } from './how/scenes.js';
-import { drawing } from './how/art.js';
+import { pic, topicPic, liven } from './live.js';
+import { drawShop, runShop } from './shop.js';
 import { scenePage } from './how/player.js';
 import { lessonPage, kitList, rich } from './lesson.js';
 
@@ -54,7 +55,7 @@ const LEVELS = [['', 'All levels'], ['beginner', 'Beginner'], ['intermediate', '
 // Folded topics. Only the one with the next step is open, or everything that matches the chosen level.
 function topics(next) {
   const fits = (l) => !level || l.level === level;
-  const fold = (id, name, blurb, tally, here, body) => `<details class="topic t-${id}" data-topic="${id}" ${folds.get(id) ?? (level ? true : here) ? 'open' : ''}><summary data-testid="topic-${id}"><h3>${esc(name)}</h3><span>${esc(blurb)}</span><em>${tally}</em></summary>${body}</details>`;
+  const fold = (id, name, blurb, tally, here, body) => `<details class="topic t-${id}" data-topic="${id}" ${folds.get(id) ?? (level ? true : here) ? 'open' : ''}><summary data-testid="topic-${id}">${topicPic(id)}<h3>${esc(name)}</h3><span>${esc(blurb)}</span><em>${tally}</em></summary>${body}</details>`;
   const basics = level && level !== 'beginner' ? '' : fold('start', 'Start here', 'What DevOps is, your first commands, and how to work an incident', `${START.filter((l) => store.learned(l.id)).length} of ${START.length}`, START.some((l) => l.id === next.id),
     `<ul class="labs">${START.map((l) => `<li><div><b>${esc(l.title)}</b><span>${rich(l.goal)}</span></div>${learnLink(l)}</li>`).join('')}</ul>`);
   const tracks = TRACKS.map((t) => {
@@ -65,7 +66,7 @@ function topics(next) {
   }).join('');
   const found = incidents.filter(fits);
   const shown = level || allIncidents ? found : [...found.filter((i) => !store.isDone(i.id)), ...found.filter((i) => store.isDone(i.id))].slice(0, 3);
-  const card = (i) => { const m = /^(SEV-\d)\. (.*?[.?])(\s|$)/.exec(i.pager); return `<li><a href="#/lab/${i.id}" data-testid="lab-link-${i.id}" class="${store.isDone(i.id) ? 'done' : ''}"><span>${m[1]}, ${esc(i.topic)}, ${i.level}</span><b>${esc(i.title)}</b><p>${fmt(m[2])}</p><i>${store.isDone(i.id) ? 'Resolved' : 'Take the page'}</i></a></li>`; };
+  const card = (i) => { const m = /^(SEV-\d)\. (.*?[.?])(\s|$)/.exec(i.pager); return `<li><a href="#/lab/${i.id}" data-testid="lab-link-${i.id}" class="${store.isDone(i.id) ? 'done' : ''}">${topicPic(TRACKS.find((t) => t.name === i.topic).id, store.isDone(i.id) ? 'ok' : 'bad')}<span>${m[1]}, ${esc(i.topic)}, ${i.level}</span><b>${esc(i.title)}</b><p>${fmt(m[2])}</p><i>${store.isDone(i.id) ? 'Resolved' : 'Take the page'}</i></a></li>`; };
   return `<section class="wrap topics"><header><h2>Topics</h2><div class="levels" role="group" aria-label="Show">${LEVELS.map(([v, t]) => `<button data-level="${v}" aria-pressed="${v === level}" data-testid="level-${v || 'all'}">${t}</button>`).join('')}</div></header>${basics}${tracks}</section>
     <section class="night" id="incidents"><div class="wrap"><header><h2>Incidents</h2><p>Something is down. You get the page, the terminal and no instructions. Any fix that works counts. First time? <a href="#/learn/start-incident">Learn how to work an incident</a>.</p></header>
       ${shown.length ? `<ul class="incs">${shown.map(card).join('')}</ul>` : '<p>There are no incidents at this level.</p>'}${shown.length < found.length ? `<p class="actions"><button class="btn" id="all-incidents" data-testid="home-all-incidents-button">Show all ${found.length} incidents</button></p>` : ''}</div></section>`;
@@ -84,11 +85,13 @@ function home() {
       ${drawShip(GROUPS, (id) => store.isDone(id), loading)}
       <p class="under">Every container is a lab. The dock fills as you finish them: <b>${done} of ${ALL.length}</b> done.</p>
     </div></section>
+    ${drawShop()}
     <div id="topics"></div>
     <section class="wrap more"><a href="#/how" data-testid="home-how-link"><h3>Simulations</h3><p>Choose what goes wrong, guess how it ends, and watch what happens.</p></a>
       <a href="#/lab/sandbox" data-testid="home-sandbox-link"><h3>Open sandbox</h3><p>Every tool in one world, with no goals. Break whatever you like.</p></a>
       <a href="#/reference" data-testid="home-reference-link"><h3>Reference</h3><p>What the words mean, and the commands worth remembering.</p></a></section>`;
-  cleanup = runShip($('.ship'), $('.under'), loading);
+  const stops = [runShip($('.ship'), $('.under'), loading), runShop($('.shop'))];
+  cleanup = () => stops.forEach((stop) => stop());
   $('[data-jump]').onclick = (e) => { e.preventDefault(); document.getElementById('incidents').scrollIntoView(); };
   const box = $('#topics');
   box.innerHTML = topics(next);
@@ -105,7 +108,7 @@ function home() {
 
 // ---- simulations --------------------------------------------------------------------------------
 
-const sceneList = () => `<ul class="scenes">${SCENES.map((s) => `<li class="t-${s.track}"><a href="#/how/${s.id}" data-testid="how-link-${s.id}"><i class="place is-ok">${drawing(s.cover, ['ok', ''], {})}</i><div><b>${esc(s.title)}</b><span>${esc(s.goal)}</span></div></a></li>`).join('')}</ul>`;
+const sceneList = () => `<ul class="scenes">${SCENES.map((s) => `<li class="t-${s.track}"><a href="#/how/${s.id}" data-testid="how-link-${s.id}">${pic(s.cover)}<div><b>${esc(s.title)}</b><span>${esc(s.goal)}</span></div></a></li>`).join('')}</ul>`;
 
 function scenes() {
   document.title = 'Simulations - DevOps by Doing';
@@ -343,15 +346,31 @@ function reference() {
   draw();
 }
 
+// Every lesson and every lab is a container. It is full when it is done.
+const YARD = 'Every container is a lesson or a lab. Choose one to open it.';
+function yard() {
+  const box = (kind, l, done) => `<a href="#/${kind}/${l.id}" class="${done ? 'done' : ''}" data-info="${esc(l.title)}${done ? ', done' : ''}" aria-label="${kind === 'learn' ? 'Lesson' : 'Lab'}: ${esc(l.title)}${done ? ', done' : ''}"></a>`;
+  const line = (name, all) => (all.length ? `<div><span>${name}</span><p>${all.join('')}</p></div>` : '');
+  return [{ id: 'start', name: 'Start here', labs: [] }, ...GROUPS].map((g) => {
+    const lessons = LESSONS.filter((l) => (trackOf(l.id)?.id ?? 'start') === g.id);
+    const n = lessons.filter((l) => store.learned(l.id)).length + count(g.labs);
+    return `<li class="t-${g.id}">${topicPic(g.id)}<h2>${esc(g.name)}<small>${n} of ${lessons.length + g.labs.length}</small></h2><div class="rows2">${line('Learn', lessons.map((l) => box('learn', l, store.learned(l.id))))}${line('Practise', g.labs.map((l) => box('lab', l, store.isDone(l.id))))}</div></li>`;
+  }).join('');
+}
+
 function progress(msg = '') {
   const learned = Object.keys(store.data.lessons).length;
   document.title = 'Your progress - DevOps by Doing';
   app.innerHTML = `<section class="wrap page"><h1>Your progress</h1><p>Progress is stored in this browser only. Export it to move to another machine or to keep a copy.</p>${store.saved || !(learned + Object.keys(store.data.labs).length) ? '' : '<p class="err">This browser is not letting the site save. Export your progress before you close the tab.</p>'}
-    <h2>Lessons</h2><ul class="sizes big"><li><span>Learned</span><b>${learned} of ${LESSONS.length}</b><span class="bar"><i data-w="${Math.round((learned / LESSONS.length) * 100)}"></i></span></li></ul><h2>Labs</h2><ul class="sizes big">${GROUPS.map((t) => `<li class="t-${t.id}"><span>${esc(t.name)}</span><b>${count(t.labs)} of ${t.labs.length}</b><span class="bar"><i data-w="${Math.round((count(t.labs) / t.labs.length) * 100)}"></i></span></li>`).join('')}</ul>
+    <ul class="sizes big">${[['Learned', learned, LESSONS.length], ['Labs done', count(ALL), ALL.length]].map(([t, n, all]) => `<li><span>${t}</span><b>${n} of ${all}</b><span class="bar"><i data-w="${Math.round((n / all) * 100)}"></i></span></li>`).join('')}</ul>
+    <p class="yard-info" id="info" aria-hidden="true">${YARD}</p><ul class="yard">${yard()}</ul>
     <p class="actions"><button class="btn" id="exp" data-testid="progress-export-button">Export</button><label class="btn ghost">Import<input class="sr" type="file" id="imp" accept="application/json,.json" data-testid="progress-import-input"></label><button class="btn ghost" id="wipe" data-testid="progress-clear-button">Clear everything</button></p><p id="msg" role="status">${esc(msg)}</p></section>`;
   app.querySelectorAll('[data-w]').forEach((x) => { x.style.width = `${x.dataset.w}%`; });
   $('#exp').onclick = () => { const u = URL.createObjectURL(new Blob([serialize(store.data)], { type: 'application/json' })); const a = document.createElement('a'); a.href = u; a.download = 'devops-by-doing-progress.json'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); $('#msg').textContent = 'Exported to your downloads.'; };
   $('#imp').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const d = f.size > LIMITS.bytes ? null : deserialize(await f.text().catch(() => ''), store.known, store.lessons); if (!d) { $('#msg').textContent = 'That is not a progress file from this site. Nothing was changed.'; return; } store.replace(d); progress(`Imported. ${Object.keys(d.lessons).length} lessons and ${count(ALL)} labs are done.`); };
+  const tell = (e) => { $('#info').textContent = e.target.closest('[data-info]')?.dataset.info ?? YARD; };
+  $('.yard').onpointerover = tell;
+  $('.yard').addEventListener('focusin', tell);
   let sure = false;
   $('#wipe').onclick = (e) => { if (!sure) { sure = true; e.currentTarget.textContent = 'Click again to clear'; return; } store.replace(empty()); progress('Everything was cleared.'); };
 }
@@ -369,5 +388,6 @@ function route() {
   document.querySelectorAll('nav a').forEach((a) => { if (a.getAttribute('href') === (location.hash || '#/')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   scrollTo(0, 0);
 }
+liven(app);
 addEventListener('hashchange', route);
 route();
