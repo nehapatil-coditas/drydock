@@ -48,9 +48,13 @@ function row(l) {
 
 // What the visitor chose on the home page. It lasts until the page is reloaded.
 let level = '';
-let allIncidents = false;
 const folds = new Map();
 const LEVELS = [['', 'All levels'], ['beginner', 'Beginner'], ['intermediate', 'Intermediate'], ['advanced', 'Advanced']];
+
+const incident = (i) => { const m = /^(SEV-\d)\. (.*?[.?])(\s|$)/.exec(i.pager); return `<li><a href="#/lab/${i.id}" data-testid="lab-link-${i.id}" class="${store.isDone(i.id) ? 'done' : ''}">${topicPic(TRACKS.find((t) => t.name === i.topic).id, store.isDone(i.id) ? 'ok' : 'bad')}<span>${m[1]}, ${esc(i.topic)}, ${i.level}</span><b>${esc(i.title)}</b><p>${fmt(m[2])}</p><i>${store.isDone(i.id) ? 'Resolved' : 'Take the page'}</i></a></li>`; };
+const levels = () => `<div class="levels" role="group" aria-label="Show">${LEVELS.map(([v, t]) => `<button data-level="${v}" aria-pressed="${v === level}" data-testid="level-${v || 'all'}">${t}</button>`).join('')}</div>`;
+const openFirst = (list) => [...list.filter((i) => !store.isDone(i.id)), ...list.filter((i) => store.isDone(i.id))];
+const ABOUT_INCIDENTS = 'Something is down. You get the page, the terminal and no instructions. Any fix that works counts. First time? <a href="#/learn/start-incident">Learn how to work an incident</a>.';
 
 // Folded topics. Only the one with the next step is open, or everything that matches the chosen level.
 function topics(next) {
@@ -64,12 +68,10 @@ function topics(next) {
     const watch = SCENES.filter((x) => x.track === t.id).map((x) => `<a href="#/how/${x.id}" data-testid="topic-how-${x.id}">${esc(x.title)}</a>`).join('');
     return fold(t.id, t.name, t.blurb, `${count(labs)} of ${labs.length}`, t.labs.some((l) => l.id === next.id), `<p class="see"><b>Watch how it works:</b> ${watch}</p><ul class="labs">${labs.map(row).join('')}</ul>`);
   }).join('');
-  const found = incidents.filter(fits);
-  const shown = level || allIncidents ? found : [...found.filter((i) => !store.isDone(i.id)), ...found.filter((i) => store.isDone(i.id))].slice(0, 3);
-  const card = (i) => { const m = /^(SEV-\d)\. (.*?[.?])(\s|$)/.exec(i.pager); return `<li><a href="#/lab/${i.id}" data-testid="lab-link-${i.id}" class="${store.isDone(i.id) ? 'done' : ''}">${topicPic(TRACKS.find((t) => t.name === i.topic).id, store.isDone(i.id) ? 'ok' : 'bad')}<span>${m[1]}, ${esc(i.topic)}, ${i.level}</span><b>${esc(i.title)}</b><p>${fmt(m[2])}</p><i>${store.isDone(i.id) ? 'Resolved' : 'Take the page'}</i></a></li>`; };
-  return `<section class="wrap topics"><header><h2>Topics</h2><div class="levels" role="group" aria-label="Show">${LEVELS.map(([v, t]) => `<button data-level="${v}" aria-pressed="${v === level}" data-testid="level-${v || 'all'}">${t}</button>`).join('')}</div></header>${basics}${tracks}</section>
-    <section class="night" id="incidents"><div class="wrap"><header><h2>Incidents</h2><p>Something is down. You get the page, the terminal and no instructions. Any fix that works counts. First time? <a href="#/learn/start-incident">Learn how to work an incident</a>.</p></header>
-      ${shown.length ? `<ul class="incs">${shown.map(card).join('')}</ul>` : '<p>There are no incidents at this level.</p>'}${shown.length < found.length ? `<p class="actions"><button class="btn" id="all-incidents" data-testid="home-all-incidents-button">Show all ${found.length} incidents</button></p>` : ''}</div></section>`;
+  const shown = openFirst(incidents.filter(fits)).slice(0, 3);
+  return `<section class="wrap topics"><header><h2>Topics</h2>${levels()}</header>${basics}${tracks}</section>
+    <section class="night" id="incidents"><div class="wrap"><header><h2>Incidents</h2><p>${ABOUT_INCIDENTS}</p></header>
+      ${shown.length ? `<ul class="incs">${shown.map(incident).join('')}</ul>` : '<p>There are no incidents at this level.</p>'}<p class="actions"><a class="btn" href="#/incidents" data-testid="home-all-incidents-link">See all ${incidents.length} incidents</a></p></div></section>`;
 }
 
 function home() {
@@ -96,14 +98,38 @@ function home() {
   const box = $('#topics');
   box.innerHTML = topics(next);
   box.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-level], #all-incidents');
+    const b = e.target.closest('[data-level]');
     if (!b) return;
-    if (b.id) allIncidents = true; else { level = b.dataset.level; folds.clear(); allIncidents = false; }
+    level = b.dataset.level;
+    folds.clear();
     box.innerHTML = topics(next);
     // The buttons were drawn again, so give the focus back.
-    if (b.id) box.querySelectorAll('.incs a')[3]?.focus(); else box.querySelector(`[data-level="${level}"]`).focus();
+    box.querySelector(`[data-level="${level}"]`).focus();
   });
   box.addEventListener('click', (e) => { const d = e.target.closest('summary')?.parentElement; if (d) folds.set(d.dataset.topic, !d.open); });
+}
+
+// ---- incidents ----------------------------------------------------------------------------------
+
+function incidentsPage() {
+  document.title = 'Incidents - DevOps by Doing';
+  const draw = () => {
+    const found = openFirst(incidents.filter((i) => !level || i.level === level));
+    app.innerHTML = `<section class="night whole"><div class="wrap"><header><h1>Incidents</h1><p>${ABOUT_INCIDENTS}</p></header>
+      <p class="tally"><b>${count(incidents)} of ${incidents.length}</b> resolved.</p>${levels()}
+      ${found.length ? `<ul class="incs">${found.map(incident).join('')}</ul>` : '<p>There are no incidents at this level.</p>'}</div></section>`;
+  };
+  const choose = (e) => {
+    const b = e.target.closest('[data-level]');
+    if (!b) return;
+    level = b.dataset.level;
+    folds.clear();
+    draw();
+    $(`[data-level="${level}"]`).focus();
+  };
+  draw();
+  app.addEventListener('click', choose);
+  cleanup = () => app.removeEventListener('click', choose);
 }
 
 // ---- simulations --------------------------------------------------------------------------------
@@ -382,6 +408,7 @@ function route() {
   if (page === 'lab') labPage(id);
   else if (page === 'learn' && lessonFor(id)) cleanup = lessonPage(app, id, { store, next: nextStep, scene: sceneOf(id) });
   else if (page === 'how') { if (sceneFor(id)) cleanup = scene(id); else scenes(); }
+  else if (page === 'incidents') incidentsPage();
   else if (page === 'reference') reference();
   else if (page === 'progress') progress();
   else home();

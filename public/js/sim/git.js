@@ -1,4 +1,5 @@
 // A small Git: snapshot commits, refs, index, three-way merge, rebase, stash, reflog and simulated remotes.
+import { absent } from './guard.js';
 import { getopt } from './shell.js';
 import { CmdError, dirname, globToRe } from './vfs.js';
 import { hash } from './util.js';
@@ -186,7 +187,7 @@ function status(w, root, r) {
 
 const isClean = (s) => !s.staged.length && !s.modified.length && !s.unmerged.length;
 
-export function resolveRev(r, rev) {
+export function resolveRev(r, rev, say) {
   if (!rev) return headId(r);
   const m = /^(.*?)((?:[~^]\d*)*)$/.exec(rev);
   let id;
@@ -201,7 +202,7 @@ export function resolveRev(r, rev) {
     if (t[0] === '^') id = r.objects[id]?.parents[n - 1];
     else for (let i = 0; i < n; i++) id = r.objects[id]?.parents[0];
   }
-  if (!id) fail(`fatal: ambiguous argument '${rev}': unknown revision or path not in the working tree.`, 128);
+  if (!id) fail(say ? say(rev) : `fatal: ambiguous argument '${rev}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'`, say?.code ?? 128);
   return id;
 }
 
@@ -231,7 +232,9 @@ function mergeTrees(base, ours, theirs, la, lb) {
 
 function requireClean(w, root, r, what) {
   const s = status(w, root, r);
-  if (!isClean(s)) fail(`error: Your local changes would be overwritten by ${what}.\nPlease commit your changes or stash them first.`);
+  if (s.unmerged.length && what !== 'checkout') fail(`error: ${{ merge: 'Merging', rebase: 'Rebasing', revert: 'Reverting' }[what] ?? 'Cherry-picking'} is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.`, 128);
+  if (!isClean(s) && what === 'rebase') fail(`error: cannot rebase: ${s.modified.length ? 'You have unstaged changes' : 'Your index contains uncommitted changes'}.\nerror: ${s.modified.length && s.staged.length ? 'Additionally, your index contains uncommitted changes.\nerror: ' : ''}Please commit or stash them.`);
+  if (!isClean(s)) fail(`error: Your local changes to the following files would be overwritten by ${what}:\n${[...s.staged, ...s.modified].map(([p]) => `\t${p}`).join('\n')}\nPlease commit your changes or stash them before you ${{ checkout: 'switch branches' }[what] ?? what}.\nAborting`);
 }
 
 // Applies one commit's change on top of HEAD. Returns false when it stops on a conflict.
@@ -306,10 +309,10 @@ const sub = {
     const { f, _ } = getopt(args);
     const all = f.A || f.all || f.u;
     const pats = all && !_.length ? [''] : _.map(rel);
-    if (!pats.length) fail('Nothing specified, nothing added.');
+    if (!pats.length) return { err: 'Nothing specified, nothing added.\nhint: Maybe you wanted to say \'git add .\'?\nhint: Disable this message with "git config set advice.addEmptyPathspec false"' };
     for (const p of pats) {
       const hit = [...new Set([...Object.keys(work), ...Object.keys(r.index)])].filter((k) => (!p || k === p || k.startsWith(p + '/')) && (k in r.index || !ig(k) || f.f));
-      if (!hit.length && p) fail(p in work ? `The following paths are ignored by one of your .gitignore files:\n${p}\nhint: Use -f if you really want to add them.` : `fatal: pathspec '${p}' did not match any files`, 128);
+      if (!hit.length && p) fail(p in work ? `The following paths are ignored by one of your .gitignore files:\n${p}\nhint: Use -f if you really want to add them.\nhint: Disable this message with "git config set advice.addIgnoredFile false"` : `fatal: pathspec '${p}' did not match any files`, p in work ? 1 : 128);
       for (const k of hit) {
         if (k in work) r.index[k] = work[k]; else delete r.index[k];
         if (r.state?.conflicts) r.state.conflicts = r.state.conflicts.filter((c) => c !== k);
@@ -320,18 +323,18 @@ const sub = {
   commit({ w, root, r, args }) {
     const { f, all } = getopt(args, 'm message');
     if (f.a) { const work = workTree(w, root); for (const k of Object.keys(r.index)) { if (k in work) r.index[k] = work[k]; else delete r.index[k]; } if (r.state) r.state.conflicts = []; }
-    if (r.state?.conflicts?.length) fail('error: Committing is not possible because you have unmerged files.\nhint: Fix them up, then use "git add <file>" to mark resolution.', 128);
+    if (r.state?.conflicts?.length) fail('error: Committing is not possible because you have unmerged files.\nhint: Fix them up, in the work tree, and then use \'git add/rm <file>\'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.', 128);
     const head = headId(r);
     let msg = (all.m ?? all.message)?.join('\n\n');
     if (f.amend) {
-      if (!head) fail('fatal: You have nothing to amend.', 128);
+      if (!head) fail('fatal: You have nothing yet to amend.', 128);
       msg ??= r.objects[head].msg;
       move(w, root, r, commitTo(w, r, msg, r.objects[head].parents, r.index), `commit (amend): ${msg}`);
     } else {
       if (r.state?.kind === 'merge') msg ??= r.state.msg;
       if (r.state?.kind === 'pick') msg ??= r.state.msg;
-      if (!msg) fail('Aborting commit: pass a message with -m "...".');
-      if (same(r.index, treeOf(r, head)) && r.state?.kind !== 'merge' && !f['allow-empty']) fail(sub.status({ w, root, r, args: [] }));
+      if (same(r.index, treeOf(r, head)) && r.state?.kind !== 'merge' && !f['allow-empty']) return { out: sub.status({ w, root, r, args: [] }), code: 1 };
+      if (!msg) fail('simulator: the real Git now opens a text editor for the message. That is not simulated, so give the message with -m.');
       const parents = r.state?.kind === 'merge' ? [head, r.state.theirs] : [head];
       move(w, root, r, commitTo(w, r, msg, parents, r.index), `commit: ${msg}`);
       if (r.state && r.state.kind !== 'rebase') r.state = null;
@@ -356,6 +359,7 @@ const sub = {
   show({ r, args }) {
     const [rev, path] = (args.filter((a) => a[0] !== '-')[0] ?? 'HEAD').split(':');
     const id = resolveRev(r, rev);
+    if (!id) fail(`fatal: your current branch '${r.HEAD.ref}' does not have any commits yet`, 128);
     const c = r.objects[id];
     if (path) return c.tree[path] ?? fail(`fatal: path '${path}' does not exist in '${rev}'`, 128);
     return `commit ${id}${decorations(r, id)}\nAuthor: ${c.author}\nDate:   ${c.date}\n\n    ${c.msg}\n\n${diffTrees(treeOf(r, c.parents[0]), c.tree)}`;
@@ -385,12 +389,16 @@ const sub = {
       return `Deleted branch ${_.join(', ')}.`;
     }
     if (f.m || f.M) { const [to] = _.slice(-1); r.heads[to] = headId(r); delete r.heads[r.HEAD.ref]; r.HEAD = { ref: to }; return ''; }
-    if (_.length) { if (r.heads[_[0]]) fail(`fatal: A branch named '${_[0]}' already exists.`, 128); checkName(_[0]); r.heads[_[0]] = resolveRev(r, _[1]); return ''; }
+    if (_.length) { if (r.heads[_[0]]) fail(`fatal: a branch named '${_[0]}' already exists.`, 128); checkName(_[0]); r.heads[_[0]] = resolveRev(r, _[1], (x) => `fatal: not a valid object name: '${x}'`); return ''; }
     const rows = Object.keys(r.heads).sort().map((n) => (n === r.HEAD.ref ? '* ' : '  ') + n + (f.v ? ` ${r.heads[n].slice(0, 7)} ${r.objects[r.heads[n]].msg}` : ''));
     if (f.a || f.r) rows.push(...Object.keys(r.tracking).map((n) => `  remotes/${n}`));
     return rows.join('\n');
   },
-  switch(c) { return sub.checkout({ ...c, args: c.args.map((a) => (a === '-c' ? '-b' : a === '-C' ? '-B' : a)) }); },
+  switch(c) {
+    const to = c.args.filter((a) => a[0] !== '-')[0];
+    if (to && !c.args.some((a) => /^-(c|C|d|-create|-force-create|-detach)$/.test(a)) && !c.r.heads[to] && !c.r.tracking[`origin/${to}`]) { const id = resolveRev(c.r, to, (x) => `fatal: invalid reference: ${x}`); if (id) fail(`fatal: a branch is expected, got '${to}'\nhint: If you want to detach HEAD at the commit, try again with the --detach option.`, 128); }
+    return sub.checkout({ ...c, args: c.args.map((a) => (a === '-c' ? '-b' : a === '-C' ? '-B' : a)) });
+  },
   checkout({ w, root, r, args, rel }) {
     const dd = args.indexOf('--');
     if (dd >= 0) return sub.restore({ w, root, r, rel, args: [...(dd ? ['--source=' + args[0]] : []), ...args.slice(dd + 1)] });
@@ -411,12 +419,12 @@ const sub = {
     if (!t) fail('fatal: missing branch or commit argument', 128);
     if (!r.heads[t] && r.tracking[`origin/${t}`]) r.heads[t] = r.tracking[`origin/${t}`];
     if (!r.heads[t] && (r.index[rel(t)] != null)) return sub.restore({ w, root, r, rel, args: [t] });
-    const id = resolveRev(r, t);
+    const id = resolveRev(r, t, Object.assign((x) => `error: pathspec '${x}' did not match any file(s) known to git`, { code: 1 }));
     const to = treeOf(r, id);
     const s = status(w, root, r);
     const touched = new Set(changes(cur, to).map(([p]) => p));
     const clash = [...s.staged, ...s.modified].map(([p]) => p).filter((p) => touched.has(p));
-    if (clash.length || s.unmerged.length) fail(`error: Your local changes to the following files would be overwritten by checkout:\n\t${clash.join('\n\t')}\nPlease commit your changes or stash them before you switch branches.`);
+    if (clash.length || s.unmerged.length) fail(`error: Your local changes to the following files would be overwritten by checkout:\n\t${clash.join('\n\t')}\nPlease commit your changes or stash them before you switch branches.\nAborting`);
     const keepIdx = Object.fromEntries(s.staged.map(([p]) => [p, r.index[p]]));
     const work = workTree(w, root);
     checkoutTree(w, root, r, cur, to);
@@ -445,6 +453,7 @@ const sub = {
   },
   reset({ w, root, r, args, rel }) {
     const { f, _ } = getopt(args);
+    if (_[0] && !(rel(_[0]) in r.index) && !w.fs.exists(w.path(_[0]))) resolveRev(r, _[0]);
     if (_.length && !f.hard && !f.soft) { try { resolveRev(r, _[0]); } catch { return sub.restore({ w, root, r, rel, args: ['--staged', ..._] }); } }
     const id = resolveRev(r, _[0]);
     r.orig = headId(r);
@@ -456,14 +465,14 @@ const sub = {
   },
   merge({ w, root, r, args }) {
     const { f, _ } = getopt(args, 'm');
-    if (f.abort) { if (r.state?.kind !== 'merge') fail('fatal: There is no merge to abort.', 128); checkoutTree(w, root, r, workTree(w, root), treeOf(r, headId(r))); r.state = null; return ''; }
-    const theirs = resolveRev(r, _[0] ?? fail('fatal: No branch specified.', 128));
+    if (f.abort) { if (r.state?.kind !== 'merge') fail('fatal: There is no merge to abort (MERGE_HEAD missing).', 128); checkoutTree(w, root, r, workTree(w, root), treeOf(r, headId(r))); r.state = null; return ''; }
+    const theirs = resolveRev(r, _[0] ?? fail('fatal: No remote for the current branch.', 128), Object.assign((x) => `merge: ${x} - not something we can merge`, { code: 1 }));
     requireClean(w, root, r, 'merge');
     const ours = headId(r);
     const base = mergeBase(r, ours, theirs);
     if (base === theirs) return 'Already up to date.';
     if (base === ours && !f['no-ff']) { checkoutTree(w, root, r, treeOf(r, ours), treeOf(r, theirs)); move(w, root, r, theirs, `merge ${_[0]}: Fast-forward`); return `Updating ${ours.slice(0, 7)}..${theirs.slice(0, 7)}\nFast-forward`; }
-    if (f['ff-only']) fail('fatal: Not possible to fast-forward, aborting.', 128);
+    if (f['ff-only']) fail("hint: Diverging branches can't be fast-forwarded, you need to either:\nhint:\nhint: \tgit merge --no-ff\nhint:\nhint: or:\nhint:\nhint: \tgit rebase\nhint:\nhint: Disable this message with \"git config set advice.diverging false\"\nfatal: Not possible to fast-forward, aborting.", 128);
     const m = mergeTrees(treeOf(r, base), treeOf(r, ours), treeOf(r, theirs), 'HEAD', _[0]);
     const msg = f.m ?? `Merge branch '${_[0]}'${r.HEAD.ref === 'main' ? '' : ` into ${r.HEAD.ref}`}`;
     checkoutTree(w, root, r, treeOf(r, ours), m.tree);
@@ -473,17 +482,17 @@ const sub = {
   },
   rebase({ w, root, r, args }) {
     const { f, _ } = getopt(args, 'onto');
-    if (f.i) fail('Interactive rebase needs a full editor. Use git reset --soft to squash commits here.');
-    if (f.abort) { const s = r.state?.kind === 'rebase' ? r.state : fail('fatal: No rebase in progress?', 128); checkoutTree(w, root, r, workTree(w, root), treeOf(r, s.orig)); r.HEAD = { ref: s.branch }; r.state = null; syncDotGit(w, root); return ''; }
+    if (f.i) fail('simulator: the real git rebase -i opens a text editor. That is not simulated. git reset --soft can also join commits.');
+    if (f.abort) { const s = r.state?.kind === 'rebase' ? r.state : fail('fatal: no rebase in progress', 128); checkoutTree(w, root, r, workTree(w, root), treeOf(r, s.orig)); r.HEAD = { ref: s.branch }; r.state = null; syncDotGit(w, root); return ''; }
     if (f.continue) {
-      const s = r.state?.kind === 'rebase' ? r.state : fail('fatal: No rebase in progress?', 128);
-      if (s.conflicts.length) fail('error: You must edit all merge conflicts and then mark them as resolved using git add.');
+      const s = r.state?.kind === 'rebase' ? r.state : fail('fatal: no rebase in progress', 128);
+      if (s.conflicts.length) fail(s.conflicts.map((p) => `${p}: needs merge`).join('\n') + '\nYou must edit all merge conflicts and then\nmark them as resolved using git add');
       if (!same(r.index, treeOf(r, headId(r)))) move(w, root, r, commitTo(w, r, s.msg, [headId(r)], r.index), `rebase (continue): ${s.msg}`);
       return continueRebase(w, root, r);
     }
     requireClean(w, root, r, 'rebase');
-    if (!r.HEAD.ref) fail('fatal: checkout a branch first', 128);
-    const onto = resolveRev(r, _[0] ?? `origin/${r.HEAD.ref}`);
+    if (!r.HEAD.ref) fail('simulator: rebase without a branch is real, but this site does not simulate it. Switch to a branch first.', 128);
+    const onto = resolveRev(r, _[0] ?? `origin/${r.HEAD.ref}`, (x) => `fatal: invalid upstream '${x}'`);
     if (ancestors(r.objects, headId(r)).has(onto)) return `Current branch ${r.HEAD.ref} is up to date.`;
     const tip = headId(r);
     const up = ancestors(r.objects, onto);
@@ -526,28 +535,33 @@ const sub = {
       checkoutTree(w, root, r, tree, head);
       return `Saved working directory and index state ${r.stash[0].msg}`;
     }
-    return fail(`fatal: unknown stash subcommand ${verb}`);
+    return fail(`fatal: subcommand wasn't specified; 'push' can't be assumed due to unexpected token '${verb}'`, 128);
   },
-  tag({ r, args }) { const { _ } = getopt(args, 'm'); if (!_.length) return Object.keys(r.tags).sort().join('\n'); r.tags[_[0]] = resolveRev(r, _[1]); return ''; },
+  tag({ r, args }) { const { f, _ } = getopt(args, 'm'); if (f.d) return _.map((x) => { const id = r.tags[x] ?? fail(`error: tag '${x}' not found.`); delete r.tags[x]; return `Deleted tag '${x}' (was ${id.slice(0, 7)})`; }).join('\n'); if (_.length && r.tags[_[0]] && !f.f) fail(`fatal: tag '${_[0]}' already exists`, 128); if (!_.length) return Object.keys(r.tags).sort().join('\n'); r.tags[_[0]] = resolveRev(r, _[1]); return ''; },
   reflog({ r }) { return r.reflog.map((e, i) => `${e.id.slice(0, 7)} HEAD@{${i}}: ${e.why}`).join('\n'); },
   rm({ w, root, r, args, rel }) { const { f, _ } = getopt(args); for (const x of _) { const p = rel(x); const h = Object.keys(r.index).filter((k) => k === p || k.startsWith(p + '/')); if (!h.length) fail(`fatal: pathspec '${x}' did not match any files`, 128); for (const k of h) { delete r.index[k]; if (!f.cached) w.fs.remove(`${root}/${k}`); } } return _.map((x) => `rm '${x}'`).join('\n'); },
   mv({ w, root, r, args, rel }) { const [a, b] = args.map(rel); w.fs.copy(`${root}/${a}`, `${root}/${b}`, true); r.index[b] = r.index[a]; delete r.index[a]; return ''; },
-  remote({ w, r, args }) { if (args[0] === 'add') { r.url = args[2]; w.remotes[r.url] ??= { objects: {}, heads: {} }; return ''; } return r.url ? (args[0] === '-v' ? `origin\t${r.url} (fetch)\norigin\t${r.url} (push)` : 'origin') : ''; },
+  remote({ w, r, args }) { if (['rm', 'remove'].includes(args[0])) { if (args[1] !== 'origin' || !r.url) fail(`error: No such remote: '${args[1]}'`, 2); r.url = null; r.tracking = {}; return ''; } if (args[0] && !['add', '-v', '--verbose', 'show'].includes(args[0])) fail(absent(`git remote ${args[0]}`)); if (args[0] === 'add') { if (r.url) fail(`error: remote ${args[1]} already exists.`, 3); r.url = args[2]; w.remotes[r.url] ??= { objects: {}, heads: {} }; return ''; } return r.url ? (args[0] === '-v' ? `origin\t${r.url} (fetch)\norigin\t${r.url} (push)` : 'origin') : ''; },
   config() { return ''; },
   blame({ r, args, rel }) {
     const p = rel(args.filter((a) => a[0] !== '-')[0] ?? '');
     const ids = reachable(r, headId(r));
+    if (!ids.length) fail('fatal: no such ref: HEAD', 128);
     const text = r.objects[ids[0]].tree[p] ?? fail(`fatal: no such path '${p}' in HEAD`, 128);
     return split(text).map((l, i) => { let who = ids[0]; for (const id of ids) { if (split(r.objects[id].tree[p] ?? '').includes(l)) who = id; else break; } return `${who.slice(0, 8)} (${r.objects[who].author.split(' <')[0].padEnd(6)} ${i + 1}) ${l}`; }).join('\n');
   },
-  fetch({ w, r }) {
-    const rem = w.remotes[r.url] ?? fail("fatal: 'origin' does not appear to be a git repository", 128);
+  fetch({ w, r, args }) {
+    const from = args.find((a) => a[0] !== '-');
+    if (from && from !== 'origin' && from !== r.url) fail(NO_REMOTE(from), 128);
+    if (!r.url && !from) return '';
+    const rem = w.remotes[r.url] ?? fail(NO_REMOTE('origin'), 128);
     const news = Object.entries(rem.heads).filter(([b, id]) => r.tracking[`origin/${b}`] !== id);
     Object.assign(r.objects, structuredClone(rem.objects));
     for (const [b, id] of Object.entries(rem.heads)) r.tracking[`origin/${b}`] = id;
     return news.length ? `From ${r.url}\n${news.map(([b, id]) => `   ${id.slice(0, 7)}  ${b} -> origin/${b}`).join('\n')}` : '';
   },
   pull(c) {
+    if (!c.r.url && !c.args.some((a) => a[0] !== '-')) fail(`There is no tracking information for the current branch.\nPlease specify which branch you want to ${c.args.includes('--rebase') ? 'rebase against' : 'merge with'}.\nSee git-pull(1) for details.\n\n    git pull <remote> <branch>\n\nIf you wish to set tracking information for this branch you can do so with:\n\n    git branch --set-upstream-to=<remote>/<branch> ${c.r.HEAD.ref}\n`);
     const out = sub.fetch(c);
     const b = c.args.filter((a) => a[0] !== '-')[1] ?? c.r.HEAD.ref;
     const next = c.args.includes('--rebase') ? sub.rebase({ ...c, args: [`origin/${b}`] }) : sub.merge({ ...c, args: [`origin/${b}`] });
@@ -555,17 +569,19 @@ const sub = {
   },
   push({ w, r, args }) {
     const { f, _ } = getopt(args.filter((a) => a !== '-u' && a !== '--set-upstream'));
-    const rem = w.remotes[r.url] ?? fail("fatal: No configured push destination.\nAdd one with: git remote add origin <url>", 128);
+    if (_[1] && !r.heads[_[1]] && !f.delete && !f.d) fail(`error: src refspec ${_[1]} does not match any\nerror: failed to push some refs to '${_[0] === 'origin' ? r.url ?? 'origin' : _[0]}'`);
+    const rem = w.remotes[r.url] ?? fail(_[0] ? NO_REMOTE(_[0]) : 'fatal: No configured push destination.\nEither specify the URL from the command-line or configure a remote repository using\n\n    git remote add <name> <url>\n\nand then push using the remote name\n', 128);
+    if (_[0] && _[0] !== 'origin' && _[0] !== r.url) fail(NO_REMOTE(_[0]), 128);
     const b = _[1] ?? r.HEAD.ref;
     if (f.delete || f.d) { delete rem.heads[b]; delete r.tracking[`origin/${b}`]; return ` - [deleted] ${b}`; }
-    const id = r.heads[b] ?? fail(`error: src refspec ${b} does not match any`);
+    const id = r.heads[b] ?? fail(`error: src refspec ${b} does not match any\nerror: failed to push some refs to '${r.url}'`);
     const old = rem.heads[b];
     if (old === id) return 'Everything up-to-date';
-    if (rem.protected?.includes(b)) fail(`remote: error: ${b} is a protected branch. Push a feature branch instead.\n ! [remote rejected] ${b} -> ${b} (protected branch hook declined)`);
+    if (rem.protected?.includes(b)) fail(`remote: error: GH006: Protected branch update failed for refs/heads/${b}.\nremote: error: Changes must be made through a pull request.\nTo ${r.url}\n ! [remote rejected] ${b} -> ${b} (protected branch hook declined)\nerror: failed to push some refs to '${r.url}'`);
     const ff = !old || ancestors(r.objects, id).has(old);
     const lease = f['force-with-lease'];
-    if (!ff && !f.f && !f.force && !lease) fail(`To ${r.url}\n ! [rejected]        ${b} -> ${b} (non-fast-forward)\nerror: failed to push some refs\nhint: The remote contains work that you do not have locally. Integrate it first, for example with git pull.`);
-    if (lease && r.tracking[`origin/${b}`] !== old) fail(` ! [rejected]        ${b} -> ${b} (stale info)`);
+    if (!ff && !f.f && !f.force && !lease) fail(`To ${r.url}\n ! [rejected]        ${b} -> ${b} (${r.objects[old] ? 'non-fast-forward' : 'fetch first'})\nerror: failed to push some refs to '${r.url}'\n${r.objects[old] ? 'hint: Updates were rejected because the tip of your current branch is behind\nhint: its remote counterpart. If you want to integrate the remote changes,\nhint: use \'git pull\' before pushing again.' : 'hint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: \'git pull\' before pushing again.'}\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.`);
+    if (lease && r.tracking[`origin/${b}`] !== old) fail(`To ${r.url}\n ! [rejected]        ${b} -> ${b} (stale info)\nerror: failed to push some refs to '${r.url}'`);
     for (const x of ancestors(r.objects, id)) rem.objects[x] = structuredClone(r.objects[x]);
     rem.heads[b] = id;
     r.tracking[`origin/${b}`] = id;
@@ -575,17 +591,18 @@ const sub = {
   'rev-parse'({ r, root, args }) { if (args[0] === '--show-toplevel') return root; if (args[0] === '--abbrev-ref') return r.HEAD.ref ?? 'HEAD'; const id = resolveRev(r, args.filter((a) => a[0] !== '-')[0]); return args.includes('--short') ? id.slice(0, 7) : id; },
 };
 
+const NO_REMOTE = (x) => `fatal: '${x}' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.`;
 function checkName(n) { if (!/^[\w][\w./-]*$/.test(n) || n.endsWith('/') || n.includes('..')) fail(`fatal: '${n}' is not a valid branch name`, 128); }
 
 function pickLike(w, root, r, args, reverse) {
   if (args[0] === '--abort') { checkoutTree(w, root, r, workTree(w, root), treeOf(r, headId(r))); r.state = null; return ''; }
-  if (args[0] === '--continue') { if (r.state?.conflicts.length) fail('error: resolve the conflicts and git add them first'); return sub.commit({ w, root, r, args: [] }); }
+  if (args[0] === '--continue') { if (r.state?.conflicts.length) fail('error: Committing is not possible because you have unmerged files.', 128); return sub.commit({ w, root, r, args: [] }); }
   requireClean(w, root, r, reverse ? 'revert' : 'cherry-pick');
   let out = '';
   for (const rev of args.filter((a) => a[0] !== '-')) {
-    const id = resolveRev(r, rev);
+    const id = resolveRev(r, rev, (x) => `fatal: bad revision '${x}'`);
     const c = r.objects[id];
-    if (c.parents.length > 1) fail(`error: commit ${id} is a merge but no -m option was given.`);
+    if (c.parents.length > 1) fail(`error: commit ${id} is a merge but no -m option was given.\nfatal: ${reverse ? 'revert' : 'cherry-pick'} failed`, 128);
     const msg = reverse ? `Revert "${c.msg}"` : c.msg;
     const conflicts = replay(w, root, r, id, { reverse, label: `${id.slice(0, 7)} (${c.msg})`, msg });
     if (conflicts) { r.state = { kind: 'pick', conflicts, msg }; return { out: conflicts.map((p) => `CONFLICT (content): Merge conflict in ${p}`).join('\n'), err: `error: could not ${reverse ? 'revert' : 'apply'} ${id.slice(0, 7)}... ${c.msg}`, code: 1 }; }
@@ -599,12 +616,12 @@ export const git = {
   git({ w, args }) {
     if (args[0] === '-C') { const cwd = w.cwd; w.cwd = w.path(args[1]); try { return git.git({ w, args: args.slice(2) }); } finally { w.cwd = cwd; } }
     const [cmd, ...rest] = args;
-    if (!cmd || cmd === 'help' || cmd === '--help') return `usage: git <command>\n\nModelled here: init clone ${Object.keys(sub).join(' ')}`;
-    if (cmd === '--version') return 'git version 2.47.0 (simulated)';
+    if (!cmd || cmd === 'help' || cmd === '--help') return `usage: git [-v | --version] [-h | --help] [-C <path>] <command> [<args>]\n\nCommands simulated on this site:\n   init\n   clone\n   ${Object.keys(sub).join('\n   ')}`;
+    if (cmd === '--version') return 'git version 2.52.0 (simulated)';
     if (cmd === 'init') { const root = w.path(rest.filter((a) => a[0] !== '-' && a !== 'main')[0] ?? '.'); if (w.repos[root]) return `Reinitialized existing Git repository in ${root}/.git/`; initRepo(w, root); return `Initialized empty Git repository in ${root}/.git/`; }
     if (cmd === 'clone' && args.length < 2) fail('fatal: You must specify a repository to clone.', 129);
     if (cmd === 'clone') {
-      const rem = w.remotes[rest[0]] ?? fail(`fatal: repository '${rest[0]}' not found`, 128);
+      const rem = w.remotes[rest[0]] ?? fail(/:\/\/|@/.test(rest[0]) ? `Cloning into '${rest[0].split('/').pop().replace(/\.git$/, '')}'...\nfatal: repository '${rest[0]}' not found` : `fatal: repository '${rest[0]}' does not exist`, 128);
       const root = w.path(rest[1] ?? rest[0].split('/').pop().replace(/\.git$/, ''));
       const r = initRepo(w, root, rest[0]);
       r.objects = structuredClone(rem.objects);
@@ -614,7 +631,7 @@ export const git = {
       return `Cloning into '${root.split('/').pop()}'...\ndone.`;
     }
     const repo = findRepo(w) ?? fail('fatal: not a git repository (or any of the parent directories): .git', 128);
-    const fn = Object.hasOwn(sub, cmd) ? sub[cmd] : fail(`git: '${cmd}' is not modelled in this simulator. See 'git help'.`);
+    const fn = Object.hasOwn(sub, cmd) ? sub[cmd] : fail(absent(`git ${cmd}`));
     const rel = (p) => { const a = w.path(p); return a === repo.root ? '' : a.slice(repo.root.length + 1); };
     return fn({ w, ...repo, args: rest, rel });
   },

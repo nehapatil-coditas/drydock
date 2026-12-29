@@ -35,7 +35,7 @@ export function tokenize(src) {
           if (line.trim() === doc.delim) { closed = true; break; }
           lines.push(line);
         }
-        if (!closed) throw new ShellError(`here-document is missing its closing ${doc.delim}`);
+        if (!closed) throw new ShellError(`warning: here-document delimited by end-of-file (wanted \`${doc.delim}')`);
         doc.tok.body = [{ t: lines.length ? lines.join('\n') + '\n' : '', q: doc.raw ? "'" : '"' }];
       }
       out.push({ op: ';' });
@@ -45,14 +45,14 @@ export function tokenize(src) {
     if (c === '#' && !word) { while (i < src.length && src[i] !== '\n') i++; continue; }
     if (c === '\\') {
       if (src[i + 1] === '\n') { i += 2; continue; }
-      if (i + 1 >= src.length) throw new ShellError('unexpected end of line after \\');
+      if (i + 1 >= src.length) throw new ShellError('syntax error: unexpected end of file');
       part(src[i + 1], "'");
       i += 2;
       continue;
     }
     if (c === "'") {
       const end = src.indexOf("'", i + 1);
-      if (end < 0) throw new ShellError("missing closing '");
+      if (end < 0) throw new ShellError("unexpected EOF while looking for matching `''");
       part(src.slice(i + 1, end), "'");
       i = end + 1;
       continue;
@@ -73,7 +73,7 @@ export function tokenize(src) {
         else if (d === '"' && !depth) break;
         t += d;
       }
-      if (j >= src.length) throw new ShellError('missing closing "');
+      if (j >= src.length) throw new ShellError('unexpected EOF while looking for matching `"\'');
       part(t, '"');
       i = j + 1;
       continue;
@@ -86,7 +86,7 @@ export function tokenize(src) {
     }
     if (c === '$' && src[i + 1] === '{') {
       const end = src.indexOf('}', i);
-      if (end < 0) throw new ShellError('missing closing }');
+      if (end < 0) throw new ShellError('unexpected EOF while looking for matching `}\'');
       part(src.slice(i, end + 1), null);
       i = end + 1;
       continue;
@@ -99,7 +99,7 @@ export function tokenize(src) {
       i += op.length;
       if (op === '<<') {
         const m = /^-?\s*(['"]?)([A-Za-z_]\w*)\1/.exec(src.slice(i));
-        if (!m) throw new ShellError('here-document needs a delimiter, for example <<EOF');
+        if (!m) throw new ShellError("syntax error near unexpected token `newline'");
         i += m[0].length;
         pendingDocs.push({ tok, delim: m[2], raw: !!m[1] });
       }
@@ -109,7 +109,7 @@ export function tokenize(src) {
     i++;
   }
   flush();
-  if (pendingDocs.length) throw new ShellError(`here-document is missing its closing ${pendingDocs[0].delim}`);
+  if (pendingDocs.length) throw new ShellError(`warning: here-document delimited by end-of-file (wanted \`${pendingDocs[0].delim}')`);
   return out;
 }
 
@@ -123,7 +123,7 @@ function closeParen(src, open) {
     else if (c === '(') depth++;
     else if (c === ')' && --depth === 0) return i;
   }
-  throw new ShellError('missing closing )');
+  throw new ShellError('unexpected EOF while looking for matching `)\'');
 }
 
 // Returns [{ op: ';' | '&&' | '||', pipeline: [{ words, redirs }] }]
@@ -135,7 +135,7 @@ export function parse(src) {
   let cmd = { words: [], redirs: [] };
   const endCmd = (needed) => {
     if (cmd.words.length || cmd.redirs.length) pipeline.push(cmd);
-    else if (needed) throw new ShellError(`syntax error near unexpected token '${needed}'`);
+    else if (needed) throw new ShellError(`syntax error near unexpected token \`${needed}'`);
     cmd = { words: [], redirs: [] };
   };
   const endPipe = (next, strict) => {
@@ -146,20 +146,25 @@ export function parse(src) {
   };
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
-    if (t.word) { cmd.words.push(t.word); continue; }
-    if (t.op === '|') endCmd('|');
+    if (t.word) {
+      const [part] = t.word;
+      if (!cmd.words.length && part && !part.q && /^[()]/.test(part.t)) throw new ShellError(part.t[0] === ')' ? "syntax error near unexpected token `)'" : 'simulator: ( ) for a subshell is real shell, but this site does not simulate it.');
+      cmd.words.push(t.word);
+      continue;
+    }
+    if (t.op === '|') { endCmd('|'); if (i === toks.length - 1) throw new ShellError('syntax error: unexpected end of file'); }
     else if (t.op === '&&' || t.op === '||') endPipe(t.op, t.op);
     else if (t.op === ';' || t.op === '&') { if (cmd.words.length || cmd.redirs.length || pipeline.length) endPipe(';'); }
     else if (t.op === '2>&1') cmd.redirs.push({ op: t.op });
     else if (t.op === '<<') cmd.redirs.push({ op: '<<', body: t.body });
     else {
       const target = toks[++i];
-      if (!target?.word) throw new ShellError(`${t.op} needs a file name`);
+      if (!target?.word) throw new ShellError("syntax error near unexpected token `newline'");
       cmd.redirs.push({ op: t.op, word: target.word });
     }
   }
   const dangling = op !== ';' && !cmd.words.length && !pipeline.length;
-  if (dangling) throw new ShellError(`syntax error: nothing after ${op}`);
+  if (dangling) throw new ShellError('syntax error: unexpected end of file');
   endPipe('newline');
   return list;
 }

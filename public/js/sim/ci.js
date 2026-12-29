@@ -182,7 +182,7 @@ export const ci = {
       w.fs.write(w.path('node_modules/.package-lock.json'), '{}');
       return 'added 214 packages in 6s';
     }
-    const name = v === 'run' ? r[0] : v === 'test' || v === 't' ? 'test' : v === 'start' ? 'start' : fail(`npm: ${v ?? ''} is not modelled. Try ci, test or run <script>.`);
+    const name = v === 'run' ? r[0] : v === 'test' || v === 't' ? 'test' : v === 'start' ? 'start' : fail(`simulator: npm ${v ?? ''} is not simulated. npm ci, npm test and npm run <script> are.`);
     const s = pkg.scripts?.[name] ?? fail(`npm error Missing script: "${name}"`);
     const res = w.runScript(s);
     return { ...res, out: `\n> ${pkg.name ?? 'app'}@${pkg.version ?? '1.0.0'} ${name}\n> ${s}\n\n${res.out}` };
@@ -190,7 +190,7 @@ export const ci = {
   node({ w, args }) {
     if (args[0] === '--version' || args[0] === '-v') return 'v22.11.0';
     if (args[0] === '--test') return runTests(w);
-    return fail('node: only "node --test" is modelled outside containers. Use docker run for anything else.');
+    return fail('simulator: outside containers only "node --test" is simulated.');
   },
   eslint({ w, args }) {
     if (!w.fs.exists(w.path('node_modules'))) fail('sh: eslint: not found. Run npm ci first.', 127);

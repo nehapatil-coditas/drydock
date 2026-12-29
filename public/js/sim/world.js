@@ -3,7 +3,8 @@ import { parse, expandWord, expandText, ShellError } from './shell.js';
 import { VFS, CmdError, resolvePath } from './vfs.js';
 import { COMMANDS, servicePort, configPort, hash } from './util.js';
 import { linux } from './linux.js';
-import { git } from './git.js';
+import { git, findRepo } from './git.js';
+import { guard, noCommand } from './guard.js';
 import { docker, dockerHttp } from './docker.js';
 import { k8s, k8sHttp, reconcile } from './k8s.js';
 import { terraform } from './terraform.js';
@@ -12,6 +13,7 @@ import { prom } from './prom.js';
 import { aws, awsHttp, cloudTick } from './aws.js';
 
 Object.assign(COMMANDS, linux, git, docker, k8s, terraform, ci, prom, aws);
+const BUILTIN = new Set(['cd', 'export', 'unset', 'kill', 'exit', 'set', 'test', '[']);
 const MAX_DEPTH = 12;
 const MAX_OUT = 200_000;
 
@@ -94,7 +96,7 @@ export class World {
     if (this.pending) {
       const p = this.pending;
       this.pending = null;
-      res = line.trim() === 'yes' ? this.runArgv(p) : { out: '', err: 'Cancelled. Only "yes" is accepted to approve.\n', code: 1 };
+      res = line.trim() === 'yes' ? this.runArgv(p) : { out: `\n${p.includes('destroy') ? 'Destroy' : 'Apply'} cancelled.\n`, err: '', code: 1 };
     } else if (this.nest) res = this.execNested(line);
     else res = this.runScript(line);
     this.lastCode = res.code;
@@ -117,8 +119,8 @@ export class World {
     let code = this.lastCode;
     const strict = this.strict;
     try {
-      if (/^\s*(for|while|until|if|case)\s/.test(src)) throw new ShellError('loops and conditionals are not modelled here. Type the commands one by one.');
-      if (src.includes('$((')) throw new ShellError('arithmetic expansion is not modelled here.');
+      if (/^\s*(for|while|until|if|case)\s/.test(src)) throw new ShellError('simulator: loops and conditions are real shell, but this site does not simulate them. Type the commands one by one.');
+      if (src.includes('$((')) throw new ShellError('simulator: $(( )) is real shell, but this site does not simulate it.');
       for (const item of parse(src)) {
         if (item.op === '&&' && code !== 0) continue;
         if (item.op === '||' && code === 0) continue;
@@ -132,7 +134,7 @@ export class World {
       }
     } catch (e) {
       if (!(e instanceof ShellError) && !(e instanceof CmdError)) throw e;
-      err += `bash: ${e.message}\n`;
+      err += e.message.startsWith('simulator:') ? `${e.message}\n` : `bash: ${e.message}\n`;
       code = 2;
     } finally {
       this.depth--;
@@ -156,9 +158,10 @@ export class World {
       const argv = words.flatMap((w) => expandWord(w, api));
       let input = stdin;
       let r;
+      let shown = ''; // the file name as it was typed
       try {
         for (const rd of cmd.redirs) {
-          if (rd.op === '<') input = this.fs.read(this.path(expandWord(rd.word, api).join(' ')));
+          if (rd.op === '<') input = this.fs.read(this.path(shown = expandWord(rd.word, api).join(' ')));
           if (rd.op === '<<') input = rd.body[0].q === "'" ? rd.body[0].t : expandText(rd.body[0].t, api);
         }
         if (!argv.length) {
@@ -166,6 +169,7 @@ export class World {
           r = { out: '', err: '', code: 0 };
         } else {
           const saved = { ...this.env };
+          shown = '';
           Object.assign(this.env, assigns);
           r = this.runArgv(argv, input);
           if (Object.keys(assigns).length) for (const k in assigns) { if (k in saved) this.env[k] = saved[k]; else delete this.env[k]; }
@@ -173,7 +177,7 @@ export class World {
         for (const rd of cmd.redirs) {
           if (rd.op === '2>&1') { r.out += r.err; r.err = ''; continue; }
           if (rd.op[0] === '<') continue;
-          const target = this.path(expandWord(rd.word, api).join(' '));
+          const target = this.path(shown = expandWord(rd.word, api).join(' '));
           const text = rd.op[0] === '2' ? r.err : rd.op === '&>' ? r.out + r.err : r.out;
           if (rd.op[0] === '2') r.err = '';
           else { r.out = ''; if (rd.op === '&>') r.err = ''; }
@@ -181,7 +185,7 @@ export class World {
         }
       } catch (e) {
         if (!(e instanceof CmdError)) throw e;
-        r = { out: '', err: `bash: ${e.message}\n`, code: e.code };
+        r = { out: '', err: `bash: ${shown ? e.message.replace(this.path(shown), shown) : e.message}\n`, code: e.code };
       }
       stdin = r.out;
       err += r.err;
@@ -196,13 +200,16 @@ export class World {
     try {
       if (!fn) {
         if (name.includes('/')) return this.runFile(name, args);
-        return { out: '', err: `${name}: command not found. Type help to see what this simulator supports.\n`, code: 127 };
+        return noCommand(name, this.origin?.kind ? 'sh' : 'bash');
       }
+      const no = guard(name, args);
+      // Git first looks for a repository, and only then at most of the options.
+      if (no && !(no.late && !findRepo(this))) return { out: no.out, err: no.err, code: no.code };
       const r = fn({ w: this, name, args, stdin });
       if (typeof r === 'string' || r == null) return { out: nl(r ?? ''), err: '', code: 0 };
       return { out: nl(r.out ?? ''), err: nl(r.err ?? ''), code: r.code ?? 0 };
     } catch (e) {
-      if (e instanceof CmdError || e instanceof ShellError) return { out: nl(e.out ?? ''), err: nl(e.raw ? e.message : `${name}: ${e.message}`), code: e.code ?? 1 };
+      if (e instanceof CmdError || e instanceof ShellError) return { out: nl(e.out ?? ''), err: nl(e.raw || e.message.startsWith('simulator:') ? e.message : `${BUILTIN.has(name) ? 'bash: ' : ''}${name}: ${e.message}`), code: e.code ?? 1 };
       throw e;
     }
   }
@@ -219,7 +226,7 @@ export class World {
   runShellFile(p, args) {
     const src = this.fs.read(p);
     if (/^\s*(for|while|if|case|function)\b/m.test(src)) {
-      return { out: '', err: `${p}: loops and conditionals are not modelled here.\n`, code: 2 };
+      return { out: '', err: `simulator: ${p} uses loops, conditions or functions. They are real shell, but this site does not simulate them.\n`, code: 2 };
     }
     const saved = { ...this.env };
     const strict = this.strict;
@@ -248,13 +255,13 @@ export class World {
     if (local && !origin.kind) {
       const svc = Object.values(this.services).find((s) => s.state === 'active' && servicePort(this, s) === req.port);
       if (svc) return serviceResponse(this, svc, req);
-      return { err: `Failed to connect to ${req.host} port ${req.port}: Connection refused`, exit: 7 };
+      return { err: `Failed to connect to ${req.host} port ${req.port} after 0 ms: Connection refused`, exit: 7 };
     }
     const cloud = awsHttp(this, req);
     if (cloud) return cloud;
     const ext = this.sites?.[req.host];
     if (ext) return { code: 200, body: ext };
-    if (local) return { err: `Failed to connect to ${req.host} port ${req.port}: Connection refused`, exit: 7 };
+    if (local) return { err: `Failed to connect to ${req.host} port ${req.port} after 0 ms: Connection refused`, exit: 7 };
     return { err: `Could not resolve host: ${req.host}`, exit: 6 };
   }
 }

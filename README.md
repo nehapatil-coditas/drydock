@@ -33,8 +33,12 @@ Set these headers on the host as well: `X-Content-Type-Options: nosniff`, `X-Fra
 
 ## What is simulated
 
-The labs run in a simulator written for this project. It models the commands, options and failures the labs need, plus common variations, and says so when it does not know something. It is not a full implementation of any tool. Some known differences:
+The labs run in a simulator written for this project. Wrong commands, unknown options and missing arguments fail as they do in reality: `public/js/sim/guard.js` checks each command against lists taken from the real tools, and answers with their text and exit code. `node scripts/real-tools.mjs` makes the lists again (`public/js/sim/real.js`) from the tools installed on your computer. It only asks them for help.
 
+It is not a full implementation of any tool. When something is real but missing here, the message starts with `simulator:`. Some known differences:
+
+- A real option that the labs do not need is accepted, but may have no effect
+- `--help` lists the options, without the explanations of the real tool
 - AWS lists are printed as tables, and `--query` and `--filters` are not available. Lambda runs only simple functions.
 - Writing to a read-only container mount is ignored without an error.
 - Shell loops and arithmetic are not supported.
@@ -55,7 +59,7 @@ Labs are plain objects in `public/js/labs/`. Each step has a task, a hint, a sol
 
 | Command | What it checks |
 |---|---|
-| `npm test` | Every lab solution, property tests, server security |
+| `npm test` | Every lab solution, real error texts, property tests, server security |
 | `npm run test:browser` | The site in installed Chrome or Edge, on desktop and phone sizes |
 | `npm run audit` | Known vulnerabilities in dependencies |
 | `npm run -s sbom > sbom.json` | Software bill of materials |

@@ -1,14 +1,43 @@
 import { getopt } from './shell.js';
+import { absent, noCommand } from './guard.js';
 import { CmdError, basename, dirname, resolvePath, globToRe } from './vfs.js';
 import { table, human, servicePort, configPort, COMMANDS } from './util.js';
 
 const lines = (s) => { const l = s.split('\n'); if (l[l.length - 1] === '') l.pop(); return l; };
 const fail = (m, code = 1) => { throw new CmdError(m, code); };
 
+// Every tool has its own words for a file it cannot read.
+const opens = (f, why) => (why.startsWith('Is a') ? `error reading '${f}': ${why}` : `cannot open '${f}' for reading: ${why}`);
+const READ = {
+  head: opens, tail: opens,
+  tac: (f, why) => `failed to open '${f}' for reading: ${why}`,
+  sort: (f, why) => (why.startsWith('Is a') ? `read failed: ${f}: ${why}` : `cannot read: ${f}: ${why}`),
+  sed: (f, why) => (why.startsWith('Is a') ? `couldn't edit ${f}: not a regular file` : `can't read ${f}: ${why}`),
+  awk: (f, why) => `cannot open "${f}" (${why})`,
+  more: (f, why) => `cannot open ${f}: ${why}`,
+};
+// Works through every name like the real tools do: a problem with one does not stop the others.
+function each(w, name, list, fn) {
+  let out = '';
+  let code = 1;
+  const bad = [];
+  for (const x of list) {
+    try { out += fn(x) ?? ''; } catch (e) {
+      if (!(e instanceof CmdError)) throw e;
+      const p = w.path(x);
+      bad.push(p === '/' ? e.message : e.message.replaceAll(p, x));
+      code = e.code;
+    }
+  }
+  if (bad.length) { const e = new CmdError(bad.join(`\n${name}: `), code); e.out = out; throw e; }
+  return { out };
+}
+
 // Text from file operands, or stdin when there are none.
-function input({ w, stdin }, files) {
-  if (!files.length) { if (stdin == null) fail('needs a file name or piped input'); return stdin; }
-  return files.map((f) => (f === '-' ? stdin ?? '' : readFile(w, f))).join('');
+function input({ w, stdin, name }, files) {
+  if (!files.length) { if (stdin == null) fail(`simulator: the real ${name} now waits for text from your keyboard, until Ctrl+C or Ctrl+D. That is not simulated.`); return stdin; }
+  const say = READ[name] ?? ((f, why) => `${f}: ${why}`);
+  return each(w, name, files, (f) => { if (f === '-') return stdin ?? ''; try { return readFile(w, f); } catch (e) { return fail(say(f, e.message.slice(e.message.lastIndexOf(': ') + 2)), ['sort', 'sed', 'awk'].includes(name) ? 2 : 1); } }).out;
 }
 export function readFile(w, f) {
   const p = w.path(f);
@@ -21,11 +50,11 @@ export const modeStr = (n) => (n.t === 'd' ? 'd' : '-') + [6, 3, 0].map((s) => {
 }).join('');
 
 function applyMode(cur, spec) {
-  if (/^[0-7]{3,4}$/.test(spec)) return parseInt(spec, 8);
+  if (/^[0-7]{1,4}$/.test(spec)) return parseInt(spec, 8);
   let m = cur;
   for (const part of spec.split(',')) {
     const x = /^([ugoa]*)([+\-=])([rwxX]*)$/.exec(part);
-    if (!x) fail(`invalid mode: '${spec}'`);
+    if (!x) fail(`invalid mode: ‘${spec}’\nTry 'chmod --help' for more information.`);
     let bits = 0;
     for (const c of x[3]) bits |= { r: 4, w: 2, x: 1, X: 1 }[c];
     for (const who of (x[1] || 'a').replace('a', 'ugo')) {
@@ -45,10 +74,19 @@ function regex(pattern, f) {
 
 // ---- services -------------------------------------------------------------------------------
 
-function svc(w, name) {
-  if (name == null) fail('Too few arguments.', 1);
+// Messages that the real program prints without its own name in front.
+const raw = (m, code = 1, out = '') => { const e = new CmdError(m, code); e.raw = true; e.out = out; throw e; };
+
+function svc(w, name, verb = 'status') {
   const s = w.services[(name ?? '').replace(/\.service$/, '')];
-  if (!s) fail(`Unit ${name}.service could not be found.`, 4);
+  const unit = `${name.replace(/\.service$/, '')}.service`;
+  if (!s) {
+    const [text, code] = {
+      status: [`Unit ${unit} could not be found.`, 4], 'is-active': ['', 4], 'is-enabled': ['', 4], cat: [`No files found for ${unit}.`, 1],
+      enable: [`Failed to enable unit: Unit ${unit} does not exist`, 1], disable: [`Failed to disable unit: Unit ${unit} does not exist`, 1],
+    }[verb] ?? [`Failed to ${verb} ${unit}: Unit ${unit} not found.`, 5];
+    raw(text, code, { 'is-active': 'inactive\n', 'is-enabled': 'not-found\n' }[verb]);
+  }
   return s;
 }
 
@@ -109,7 +147,6 @@ function killProc(w, p) {
 function curl(ctx) {
   const { w, args } = ctx;
   const { f, _ } = getopt(args, 'X H d o w m data header request output max-time write-out connect-timeout u');
-  if (!_.length) fail('no URL specified. Try curl http://localhost', 2);
   const url = _[0];
   const method = f.X ?? f.request ?? (f.d || f.data ? 'POST' : 'GET');
   if (/:9090\/-\/reload/.test(url) && method === 'POST' && w.services.prometheus?.state === 'active') return COMMANDS['prom-reload']({ w, args: [] });
@@ -136,7 +173,7 @@ function walkFind(w, args) {
     if (a === '-name' || a === '-iname') { const re = globToRe(args.shift() ?? ''); tests.push((p) => re.test(basename(p))); }
     else if (a === '-type') { const t = args.shift(); tests.push((p) => w.fs.get(p).t === t); }
     else if (a === '-size') {
-      const m = /^([+-]?)(\d+)([ckMG]?)$/.exec(args.shift() ?? '') ?? fail('invalid -size');
+      const m = /^([+-]?)(\d+)([ckMG]?)$/.exec(args.shift() ?? '') ?? fail('invalid argument to `-size\'');
       const n = m[2] * { c: 1, k: 1e3, M: 1e6, G: 1e9, '': 512 }[m[3]];
       tests.push((p) => { const s = w.fs.size(p); return w.fs.get(p).t === 'f' && (m[1] === '+' ? s > n : m[1] === '-' ? s < n : s === n); });
     } else if (a === '-perm') { const m = args.shift(); const v = parseInt(m.replace(/^[-/]/, ''), 8); tests.push((p) => (m[0] === '-' ? (w.fs.get(p).m & v) === v : m[0] === '/' ? !!(w.fs.get(p).m & v) : w.fs.get(p).m === v)); }
@@ -144,12 +181,12 @@ function walkFind(w, args) {
     else if (a === '-maxdepth') { const d = Number(args.shift()); tests.push((p, r) => p.slice(r.length).split('/').filter(Boolean).length <= d); }
     else if (a === '-delete') act = 'delete';
     else if (a === '-exec') { act = args.splice(0, args.findIndex((x) => x === ';' || x === '+') + 1).slice(0, -1); }
-    else if (a !== '-print') fail(`unknown predicate '${a}'`);
+    else if (a !== '-print') fail(`unknown predicate \`${a}'`);
   }
   const hits = [];
   for (const r of roots) {
     const abs = w.path(r);
-    if (!w.fs.exists(abs)) fail(`'${r}': No such file or directory`);
+    if (!w.fs.exists(abs)) fail(`‘${r}’: No such file or directory`);
     for (const p of w.fs.walk(abs)) if (tests.every((t) => t(p, abs))) hits.push([p, r.replace(/\/$/, '') + p.slice(abs === '/' ? 0 : abs.length) || '/']);
   }
   if (act === 'delete') { for (const [p] of hits.reverse()) removePath(w, p); return ''; }
@@ -170,7 +207,7 @@ function removePath(w, p) {
 function sed(ctx) {
   const { w } = ctx;
   const { f, all, _ } = getopt(ctx.args, 'e');
-  const scripts = all.e ?? [_.shift() ?? fail('needs a script, for example s/old/new/')];
+  const scripts = all.e ?? [_.shift() ?? fail('simulator: sed needs a script')];
   const run = (text) => lines(text).flatMap((l) => {
     let show = !f.n;
     for (const s of scripts) {
@@ -178,7 +215,8 @@ function sed(ctx) {
       if (d) { if (d[1] && regex(d[1], f).test(l)) { if (d[3] === 'd') return []; show = true; } continue; }
       const sep = s[1];
       const p = s[0] === 's' ? s.slice(2).split(new RegExp(`(?<!\\\\)\\${sep}`)) : [];
-      if (p.length < 3) fail(`unsupported expression: ${s}`);
+      if (s[0] === 's' && p.length < 3) fail(`-e expression #1, char ${s.length}: unterminated \`s' command`);
+      if (!p.length) fail(/^[a-zA-Z{}=:$,\d/!]/.test(s) && !/^[eEfjJkKmMoOuUVXYzZBCLRSTW]/.test(s) ? `simulator: this sed script is not simulated: ${s}` : `-e expression #1, char 1: unknown command: \`${s[0]}'`);
       const re = regex(p[0].replaceAll(`\\${sep}`, sep), f);
       l = l.replace(new RegExp(re.source, (p[2].includes('g') ? 'g' : '') + (p[2].includes('i') ? 'i' : '')), p[1].replaceAll(`\\${sep}`, sep).replace(/\$/g, '$$$$').replace(/\\(\d)/g, '$$$1').replace(/(?<!\\)&/g, '$$&'));
     }
@@ -191,9 +229,9 @@ function sed(ctx) {
 
 function awk(ctx) {
   const { f, _ } = getopt(ctx.args, 'F');
-  const prog = _.shift() ?? '';
+  const prog = _.shift() ?? raw('usage: awk [-F fs][-v var=value][prog | -f progfile][file ...]', 2);
   const m = /^\s*(?:\/(.+)\/|\$(\d+)\s*(==|!=|>=|<=|>|<|~)\s*"?([^"{]*?)"?)?\s*(?:\{\s*print\s*(.*?)\s*\})?\s*$/.exec(prog);
-  if (!m) fail("only '/pattern/ {print $1, $2}' style programs are modelled here.");
+  if (!m) fail('simulator: only awk programs like /pattern/ {print $1, $2} are simulated.');
   const rows = lines(input(ctx, _));
   return rows.map((l, i) => {
     const F = f.F ? l.split(f.F) : l.trim().split(/\s+/);
@@ -212,7 +250,7 @@ function awk(ctx) {
 
 export const linux = {
   help: () => HELP,
-  man: ({ args }) => HELP_DETAIL[args[0]] ?? `No manual entry for ${args[0] ?? '(nothing)'}. Type help for the command list.`,
+  man: ({ args }) => HELP_DETAIL[args[0]] ?? (args.length ? Object.hasOwn(COMMANDS, args.at(-1)) ? raw(absent(`man ${args.at(-1)}`)) : { err: `No manual entry for ${args.at(-1)}`, code: 16 } : { err: "What manual page do you want?\nFor example, try 'man man'.", code: 1 }),
   true: () => '', false: () => ({ code: 1 }), ':': () => '',
   clear: ({ w }) => { w.clear = true; return ''; },
   pwd: ({ w }) => w.cwd,
@@ -224,6 +262,7 @@ export const linux = {
   sleep: ({ w, args }) => { w.tick += Math.min(100, Math.ceil(Number(args[0]) / 20) || 0); return ''; },
   uptime: ({ w }) => { const c = allProcs(w).reduce((a, p) => a + p.cpu, 0) / 100; return ` ${w.now().toISOString().slice(11, 19)} up 41 days,  2 users,  load average: ${(c * 1.1).toFixed(2)}, ${c.toFixed(2)}, ${(c * 0.8).toFixed(2)}`; },
   cd: ({ w, args }) => {
+    if (args.length > 1) fail('too many arguments');
     const to = args[0] === '-' ? w.env.OLDPWD ?? w.cwd : w.path(args[0] ?? w.env.HOME);
     if (!w.fs.exists(to)) fail(`${args[0]}: No such file or directory`);
     if (!w.fs.isDir(to)) fail(`${args[0]}: Not a directory`);
@@ -264,7 +303,7 @@ export const linux = {
   },
   tree: ({ w, args }) => {
     const root = w.path(args[0] ?? '.');
-    if (!w.fs.isDir(root)) fail(`${args[0]}: not a directory`);
+    if (!w.fs.isDir(root)) return { out: `${args[0]}  [error opening dir]\n\n0 directories, 0 files`, code: 2 };
     const rec = (d, pre) => w.fs.list(d).filter((n) => !n.startsWith('.')).flatMap((n, i, a) => {
       const last = i === a.length - 1;
       const p = resolvePath(n, d);
@@ -275,10 +314,11 @@ export const linux = {
   cat: (c) => { const { f, _ } = getopt(c.args); const t = input(c, _); return { out: f.n ? lines(t).map((l, i) => `${String(i + 1).padStart(6)}  ${l}`).join('\n') + '\n' : t }; },
   less: (c) => input(c, c.args), more: (c) => input(c, c.args),
   tac: (c) => lines(input(c, c.args)).reverse().join('\n'),
-  head: (c) => { const { f, _ } = getopt(c.args.map((a) => a.replace(/^-(\d+)$/, '--lines=$1')), 'n lines c'); return lines(input(c, _)).slice(0, Number(f.n ?? f.lines ?? 10)).join('\n'); },
+  head: (c) => { const { f, _ } = getopt(c.args.map((a) => a.replace(/^-(\d+)$/, '--lines=$1')), 'n lines c'); if (!/^[+-]?\d+$/.test(f.n ?? f.lines ?? 10)) fail(`invalid number of lines: ‘${f.n ?? f.lines}’`); return lines(input(c, _)).slice(0, Number(f.n ?? f.lines ?? 10)).join('\n'); },
   tail: (c) => {
     const { f, _ } = getopt(c.args.map((a) => a.replace(/^-(\d+)$/, '--lines=$1')), 'n lines c');
     const n = String(f.n ?? f.lines ?? 10);
+    if (!/^[+-]?\d+$/.test(n)) fail(`invalid number of lines: ‘${n}’`);
     const l = lines(input(c, _));
     return n[0] === '+' ? l.slice(Number(n) - 1).join('\n') : (Number(n) ? l.slice(-Number(n)) : []).join('\n');
   },
@@ -318,12 +358,14 @@ export const linux = {
   grep: (c) => {
     const { w } = c;
     const { f, _ } = getopt(c.args, 'e A B C m');
-    const re = regex(f.e ?? _.shift() ?? fail('needs a pattern', 2), f);
+    if (c.args.some((a) => /^(--file|-[a-zA-Z]*f)/.test(a))) raw(absent('grep -f'));
+    const re = regex(f.e ?? f.regexp ?? _.shift() ?? '', f);
     const rec = f.r || f.R;
     let files = _;
-    if (rec) files = (_.length ? _ : ['.']).flatMap((r) => { const a = w.path(r); return w.fs.walk(a).filter((p) => !w.fs.isDir(p) && !p.includes('/.git/')).map((p) => (r === '/' ? p : r.replace(/\/$/, '') + p.slice(a.length))); });
-    const src = files.length ? files.map((x) => [x, readFile(w, x)]) : [[null, input(c, [])]];
-    const many = src.length > 1 || rec;
+    let err = '';
+    if (rec) files = (_.length ? _ : ['.']).flatMap((r) => { const a = w.path(r); if (!w.fs.exists(a)) { err += `grep: ${r}: No such file or directory\n`; return []; } return w.fs.walk(a).filter((p) => !w.fs.isDir(p) && !p.includes('/.git/')).map((p) => (r === '/' ? p : r.replace(/\/$/, '') + p.slice(a.length))); });
+    const src = files.length ? files.flatMap((x) => { try { return [[x, readFile(w, x)]]; } catch (e) { if (!(e instanceof CmdError)) throw e; err += `grep: ${e.message}\n`; return []; } }) : [[null, input(c, [])]];
+    const many = files.length > 1 || rec;
     const A = Number(f.A ?? f.C ?? 0);
     const B = Number(f.B ?? f.C ?? 0);
     const out = [];
@@ -339,48 +381,49 @@ export const linux = {
       else if (f.o) l.forEach((x) => out.push(...(x.match(new RegExp(re.source, re.flags + 'g')) ?? []).map((m) => pre + m)));
       else l.forEach((x, i) => { if (hit.slice(Math.max(0, i - A), i + B + 1).some(Boolean)) out.push(pre + (f.n ? `${i + 1}:` : '') + x); });
     }
-    return { out: f.q ? '' : out.length ? out.join('\n') + '\n' : '', code: n ? 0 : 1 };
+    return { out: f.q ? '' : out.length ? out.join('\n') + '\n' : '', err, code: err ? 2 : n ? 0 : 1 };
   },
   egrep: (c) => linux.grep({ ...c, args: ['-E', ...c.args] }),
   sed, awk,
-  tee: ({ w, args, stdin }) => { const { f, _ } = getopt(args); for (const p of _) w.fs.write(w.path(p), stdin ?? '', f.a); return { out: stdin ?? '' }; },
+  tee: ({ w, args, stdin }) => { const { f, _ } = getopt(args); try { each(w, 'tee', _, (p) => { w.fs.write(w.path(p), stdin ?? '', f.a); }); } catch (e) { e.out = stdin ?? ''; throw e; } return { out: stdin ?? '' }; },
   xargs: ({ w, args, stdin }) => w.runArgv([...(args.length ? args : ['echo']), ...(stdin ?? '').split(/\s+/).filter(Boolean)]),
-  diff: ({ w, args }) => { const { _ } = getopt(args); const r = COMMANDS['diff-text']({ a: readFile(w, _[0]), b: readFile(w, _[1]), an: _[0], bn: _[1] }); return { out: r, code: r ? 1 : 0 }; },
-  mkdir: ({ w, args }) => { const { f, _ } = getopt(args); if (!_.length) fail('missing operand'); for (const p of _) w.fs.mkdir(w.path(p), f.p); return ''; },
-  rmdir: ({ w, args }) => { for (const p of args) { if (w.fs.list(w.path(p)).length) fail(`failed to remove '${p}': Directory not empty`); w.fs.remove(w.path(p)); } return ''; },
-  touch: ({ w, args }) => { for (const p of args) if (!w.fs.exists(w.path(p))) w.fs.write(w.path(p), ''); return ''; },
+  diff: ({ w, args }) => { const { _ } = getopt(args); const [a, b] = _.map((x) => { try { return readFile(w, x); } catch (e) { return fail(e.message, 2); } }); const r = COMMANDS['diff-text']({ a, b, an: _[0], bn: _[1] }); return { out: r, code: r ? 1 : 0 }; },
+  mkdir: ({ w, args }) => { const { f, _ } = getopt(args); return each(w, 'mkdir', _, (p) => { try { w.fs.mkdir(w.path(p), f.p); } catch (e) { e.message = e.message.replace(/'(.*)'/, '‘$1’'); throw e; } }); },
+  rmdir: ({ w, args }) => { const { _ } = getopt(args); return each(w, 'rmdir', _, (p) => { const a = w.path(p); if (!w.fs.isDir(a) || w.fs.list(a).length) fail(`failed to remove '${p}': ${!w.fs.exists(a) ? 'No such file or directory' : w.fs.isDir(a) ? 'Directory not empty' : 'Not a directory'}`); w.fs.remove(a); }); },
+  touch: ({ w, args }) => each(w, 'touch', getopt(args)._, (p) => { if (w.fs.exists(w.path(p))) return; try { w.fs.write(w.path(p), ''); } catch (e) { fail(`cannot touch '${p}': ${e.message.slice(e.message.lastIndexOf(': ') + 2)}`); } }),
   rm: ({ w, args }) => {
     const { f, _ } = getopt(args);
-    if (!_.length && !f.f) fail('missing operand');
-    for (const x of _) {
+    return each(w, 'rm', _, (x) => {
       const p = w.path(x);
-      if (!w.fs.exists(p)) { if (f.f) continue; fail(`cannot remove '${x}': No such file or directory`); }
-      if (w.fs.isDir(p) && !f.r && !f.R) fail(`cannot remove '${x}': Is a directory`);
-      if (p === '/') fail("it is dangerous to operate recursively on '/'");
+      if (!w.fs.exists(p)) { if (f.f) return; fail(`cannot remove '${x}': No such file or directory`); }
+      if (w.fs.isDir(p) && !f.r && !f.R && !f.recursive) fail(`cannot remove '${x}': Is a directory`);
+      if (p === '/') fail("it is dangerous to operate recursively on '/'\nrm: use --no-preserve-root to override this failsafe");
       removePath(w, p);
-    }
-    return '';
+    });
   },
   cp: ({ w, args }) => {
     const { f, _ } = getopt(args);
-    if (_.length < 2) fail('missing destination file operand');
-    const to = w.path(_.pop());
-    for (const x of _) { if (w.fs.isDir(w.path(x)) && !f.r && !f.R && !f.a) fail(`-r not specified; omitting directory '${x}'`); w.fs.copy(w.path(x), to); }
-    return '';
+    const as = _.pop();
+    const to = w.path(as);
+    return each(w, 'cp', _, (x) => { if (w.fs.isDir(w.path(x)) && !f.r && !f.R && !f.a && !f.recursive) fail(`-r not specified; omitting directory '${x}'`); try { w.fs.copy(w.path(x), to); } catch (e) { e.message = (to === '/' ? e.message : e.message.replaceAll(to, as)).replace('cannot create \'', 'cannot create regular file \''); throw e; } });
   },
   mv: ({ w, args }) => {
     const { _ } = getopt(args);
-    if (_.length < 2) fail('missing destination file operand');
-    const to = w.path(_.pop());
-    for (const x of _) { if (!w.fs.can(dirname(w.path(x)), 2)) fail(`cannot move '${x}': Permission denied`); w.fs.copy(w.path(x), to, true); }
-    return '';
+    const as = _.pop();
+    const to = w.path(as);
+    return each(w, 'mv', _, (x) => {
+      const p = w.path(x);
+      if (w.fs.exists(p) && !w.fs.can(dirname(p), 2)) fail(`cannot move '${x}' to '${as}': Permission denied`);
+      try { w.fs.copy(p, to, true); } catch (e) { e.message = e.message.replace(/^cannot create '.*'/, `cannot move '${x}' to '${as}'`); if (to !== '/') e.message = e.message.replaceAll(to, as); throw e; }
+    });
   },
-  truncate: ({ w, args }) => { const { f, _ } = getopt(args, 's size'); if (Number(f.s ?? f.size) !== 0) fail('only -s 0 is modelled'); for (const p of _) w.fs.write(w.path(p), ''); return ''; },
+  truncate: ({ w, args }) => { const { f, _ } = getopt(args, 's size'); if (Number(f.s ?? f.size) !== 0) fail('simulator: only truncate -s 0 is simulated'); for (const p of _) w.fs.write(w.path(p), ''); return ''; },
   find: ({ w, args }) => walkFind(w, [...args]),
   chmod: ({ w, args }) => {
     const { f, _ } = getopt(args.map((a) => (/^-[rwx]+$/.test(a) ? 'a' + a : a)));
     const spec = _.shift();
-    for (const x of _) {
+    applyMode(0, spec);
+    return each(w, 'chmod', _, (x) => {
       const p = w.path(x);
       if (!w.fs.exists(p)) fail(`cannot access '${x}': No such file or directory`);
       for (const k of f.R ? w.fs.walk(p) : [p]) {
@@ -388,26 +431,24 @@ export const linux = {
         if (w.user !== 'root' && n.o !== w.user) fail(`changing permissions of '${x}': Operation not permitted`);
         n.m = applyMode(n.m, spec);
       }
-    }
-    return '';
+    });
   },
   chown: ({ w, args }) => {
     const { f, _ } = getopt(args);
     if (w.user !== 'root') fail(`changing ownership of '${_[1]}': Operation not permitted`);
     const [o, g] = _.shift().split(':');
-    for (const x of _) for (const k of f.R ? w.fs.walk(w.path(x)) : [w.path(x)]) {
+    return each(w, 'chown', _, (x) => { for (const k of f.R ? w.fs.walk(w.path(x)) : [w.path(x)]) {
       const n = w.fs.get(k) ?? fail(`cannot access '${x}': No such file or directory`);
       if (o) n.o = o;
       if (g != null) n.g = g || o;
-    }
-    return '';
+    } });
   },
   stat: ({ w, args }) => args.filter((a) => a[0] !== '-').map((x) => { const n = w.fs.get(w.path(x)) ?? fail(`cannot stat '${x}': No such file or directory`); return `  File: ${x}\n  Size: ${w.fs.size(w.path(x))}\nAccess: (${(n.m & 0o7777).toString(8).padStart(4, '0')}/${modeStr(n)})  Uid: ${n.o}  Gid: ${n.g ?? n.o}`; }).join('\n'),
   file: ({ w, args }) => args.map((x) => `${x}: ${w.fs.isDir(w.path(x)) ? 'directory' : readFile(w, x).startsWith('#!') ? 'script, ASCII text executable' : 'ASCII text'}`).join('\n'),
   basename: ({ args }) => basename(args[0] ?? ''), dirname: ({ args }) => dirname(args[0] ?? ''),
   env: ({ w }) => Object.entries(w.env).map(([k, v]) => `${k}=${v}`).join('\n'),
   printenv: ({ w, args }) => (args[0] ? (args[0] in w.env ? w.env[args[0]] : { code: 1 }) : linux.env({ w })),
-  export: ({ w, args }) => { for (const a of args) { const i = a.indexOf('='); if (i > 0) w.env[a.slice(0, i)] = a.slice(i + 1); } return ''; },
+  export: ({ w, args }) => { for (const a of args) { if (!/^[A-Za-z_]\w*(=|$)/.test(a) && a !== '-p') fail(`\`${a}': not a valid identifier`); const i = a.indexOf('='); if (i > 0) w.env[a.slice(0, i)] = a.slice(i + 1); } return ''; },
   unset: ({ w, args }) => { for (const a of args) delete w.env[a]; return ''; },
   which: ({ args }) => (Object.hasOwn(COMMANDS, args[0]) ? `/usr/bin/${args[0]}` : { code: 1 }),
   set: ({ w, args }) => { if (args.some((a) => /^-\w*e/.test(a))) w.strict = true; return ''; },
@@ -422,25 +463,27 @@ export const linux = {
   sudo: ({ w, args, stdin }) => {
     const { f } = getopt(args.slice(0, 1));
     if (f.i || f.s || args[0] === 'su') { w.user = w.fs.user = 'root'; return ''; }
-    if (!args.length) fail('needs a command, for example sudo systemctl restart nginx');
-    if (w.noSudo) fail(`${w.user} is not in the sudoers file.`);
+    if (!args.length) raw('usage: sudo -h | -K | -k | -V\nusage: sudo [-ABkNnS] [-u user] [VAR=value] [-i | -s] [command [arg ...]]');
+    if (w.noSudo) raw(`${w.user} is not in the sudoers file.`);
+    if (!args[0].includes('/') && (args[0] === 'cd' || (!Object.hasOwn(COMMANDS, args[0]) && noCommand(args[0]).err.startsWith('bash')))) fail(`${args[0]}: command not found`);
     const prev = w.user;
     w.user = w.fs.user = 'root';
     try { return w.runArgv(args, stdin); } finally { w.user = w.fs.user = prev; }
   },
   sh: (c) => shellCmd(c), bash: (c) => shellCmd(c),
-  source: ({ w, args }) => w.runScript(readFile(w, args[0] ?? '')),
+  source: ({ w, args }) => { if (!args[0]) raw('bash: source: filename argument required\nsource: usage: source [-p path] filename [arguments]', 2); let text; try { text = readFile(w, args[0]); } catch (e) { raw(`bash: ${e.message}`); } return w.runScript(text); },
   ps: ({ w, args }) => {
     const all = args.join('').replace(/-/g, '');
+    if (args.some((a) => /^-[a-zA-Z]*[BDEIJKQRWXYbivz]/.test(a))) raw("error: unsupported SysV option\n\nUsage:\n ps [options]\n\n Try 'ps --help <simple|list|output|threads|misc|all>'\n  or 'ps --help <s|l|o|t|m|a>'\n for additional help text.\n\nFor more details see ps(1).");
     const p = allProcs(w).filter((x) => /[aeA]/.test(all) || x.user === w.user);
     return /u/.test(all) ? table([['USER', 'PID', '%CPU', '%MEM', 'COMMAND'], ...p.map((x) => [x.user, x.pid, x.cpu.toFixed(1), x.mem.toFixed(1), x.cmd])]) : table([['UID', 'PID', 'CMD'], ...p.map((x) => [x.user, x.pid, x.cmd])]);
   },
   top: ({ w }) => linux.uptime({ w }) + '\n\n' + table([['PID', 'USER', '%CPU', '%MEM', 'COMMAND'], ...allProcs(w).sort((a, b) => b.cpu - a.cpu).map((x) => [x.pid, x.user, x.cpu.toFixed(1), x.mem.toFixed(1), x.name])]),
   htop: ({ w }) => linux.top({ w }),
   pgrep: ({ w, args }) => { const { f, _ } = getopt(args); const h = allProcs(w).filter((p) => (f.f ? p.cmd : p.name).includes(_[0])); return { out: h.map((p) => (f.a || f.l ? `${p.pid} ${p.cmd}` : p.pid)).join('\n'), code: h.length ? 0 : 1 }; },
-  kill: ({ w, args }) => { for (const a of args.filter((x) => !x.startsWith('-'))) killProc(w, allProcs(w).find((p) => p.pid === Number(a)) ?? fail(`(${a}) - No such process`)); return ''; },
+  kill: ({ w, args }) => { const pids = args.filter((x) => !x.startsWith('-')); if (!pids.length) raw('kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]', 2); for (const a of pids) if (!/^\d+$/.test(a)) fail(`${a}: arguments must be process or job IDs`); for (const a of pids) killProc(w, allProcs(w).find((p) => p.pid === Number(a)) ?? fail(`(${a}) - No such process`)); return ''; },
   pkill: ({ w, args }) => { const { f, _ } = getopt(args.filter((a) => !/^-(9|15|KILL|TERM)$/.test(a))); const h = allProcs(w).filter((p) => (f.f ? p.cmd : p.name).includes(_[0])); h.forEach((p) => killProc(w, p)); return { code: h.length ? 0 : 1 }; },
-  killall: (c) => linux.pkill(c),
+  killall: (c) => { const r = linux.pkill(c); return r.code ? { err: `${c.args.at(-1)}: no process found`, code: 1 } : r; },
   df: ({ w, args }) => { const u = w.used(); const h = args.some((a) => /h/.test(a)); const v = (n) => (h ? human(n) : Math.round(n / 1024)); return table([['Filesystem', 'Size', 'Used', 'Avail', 'Use%', 'Mounted on'], [w.disk.dev, v(w.disk.total), v(Math.min(u, w.disk.total)), v(Math.max(0, w.disk.total - u)), `${Math.min(100, Math.ceil((u / w.disk.total) * 100))}%`, '/']]); },
   du: ({ w, args }) => {
     const { f, _ } = getopt(args, 'd max-depth');
@@ -465,53 +508,62 @@ export const linux = {
   ss: ({ w }) => table([['State', 'Local Address:Port', 'Process'], ...allProcs(w).filter((p) => p.port).map((p) => ['LISTEN', `0.0.0.0:${p.port}`, `users:(("${p.name}",pid=${p.pid}))`])]),
   netstat: ({ w }) => linux.ss({ w }),
   ping: ({ w, args }) => { const h = args.filter((a) => a[0] !== '-' && !/^\d+$/.test(a))[0]; const r = w.http(`http://${h}`); if (r.exit === 6) fail(`${h}: Name or service not known`, 2); return `64 bytes from ${h}: icmp_seq=1 ttl=64 time=0.42 ms`; },
-  curl, wget: ({ w, args, ...r }) => curl({ ...r, w, args: args.filter((a) => !/^-(q|qO-|O-|O)$/.test(a) && a !== '-') }),
+  curl, wget: ({ w, args, ...r }) => {
+    const rest = args.filter((a) => !/^-(q|qO-|O-|O)$/.test(a) && a !== '-');
+    const url = rest.find((a) => a[0] !== '-') ?? raw('wget: missing URL\nUsage: wget [OPTION]... [URL]...\n\nTry `wget --help\' for more options.');
+    const x = w.http(url);
+    if (x.exit === 6) fail(`unable to resolve host address ‘${/^(?:\w+:\/\/)?([^/:]+)/.exec(url)[1]}’`, 4);
+    if (x.err) raw(`Connecting to ${url}... failed: ${x.exit === 7 ? 'Connection refused' : x.err}.`, 4);
+    if (x.code >= 400) raw(`ERROR ${x.code}: ${{ 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' }[x.code] ?? ''}.`, 8);
+    return curl({ ...r, w, args: rest });
+  },
   systemctl: ({ w, args }) => {
     const { f, _ } = getopt(args.filter((a) => a !== '--no-pager' && a !== '--now').concat(args.includes('--now') ? ['--now'] : []));
     const [verb, ...names] = _;
     if (!verb || verb === 'list-units') return table([['UNIT', 'ACTIVE', 'DESCRIPTION'], ...Object.values(w.services).filter((s) => !(f.failed) || s.state === 'failed').map((s) => [`${s.name}.service`, s.state, s.desc])]);
     if (verb === 'daemon-reload') return '';
+    if (!['status', 'start', 'stop', 'restart', 'reload', 'enable', 'disable', 'is-active', 'is-enabled', 'cat'].includes(verb)) raw(/^(show|edit|mask|unmask|kill|list-unit-files|list-timers|is-failed|reset-failed|poweroff|reboot|try-restart|reload-or-restart)$/.test(verb) ? absent(`systemctl ${verb}`) : `Unknown command verb '${verb}'.`);
+    if (!names.length) raw(verb === 'status' ? absent('systemctl status without a name') : 'Too few arguments.');
     let out = '';
-    for (const n of names.length ? names : [undefined]) {
-      const s = svc(w, n);
+    for (const n of names) {
+      const s = svc(w, n, verb);
       if (verb === 'status') {
-        out += `${s.state === 'active' ? '*' : 'x'} ${s.name}.service - ${s.desc}\n     Loaded: loaded (/etc/systemd/system/${s.name}.service; ${s.enabled ? 'enabled' : 'disabled'})\n     Active: ${s.state === 'active' ? 'active (running)' : s.state === 'failed' ? 'failed (Result: exit-code)' : 'inactive (dead)'}\n${s.state === 'active' ? `   Main PID: ${s.pid ??= 700 + s.name.length * 13} (${s.name})\n` : ''}\n${s.log.slice(-5).join('\n')}\n`;
+        out += `${s.state === 'active' ? '●' : s.state === 'failed' ? '×' : '○'} ${s.name}.service - ${s.desc}\n     Loaded: loaded (/etc/systemd/system/${s.name}.service; ${s.enabled ? 'enabled' : 'disabled'})\n     Active: ${s.state === 'active' ? 'active (running)' : s.state === 'failed' ? 'failed (Result: exit-code)' : 'inactive (dead)'}\n${s.state === 'active' ? `   Main PID: ${s.pid ??= 700 + s.name.length * 13} (${s.name})\n` : ''}\n${s.log.slice(-5).join('\n')}\n`;
         if (s.state !== 'active') return { out, code: 3 };
         continue;
       }
       if (verb === 'is-active') return { out: s.state, code: s.state === 'active' ? 0 : 3 };
       if (verb === 'is-enabled') return { out: s.enabled ? 'enabled' : 'disabled', code: s.enabled ? 0 : 1 };
       if (verb === 'cat') { out += readFile(w, `/etc/systemd/system/${s.name}.service`); continue; }
-      if (w.user !== 'root') fail(`Failed to ${verb} ${s.name}.service: Access denied. Try sudo.`, 4);
+      if (w.user !== 'root') raw(`Failed to ${verb} ${s.name}.service: Interactive authentication required.\nSee system logs and 'systemctl status ${s.name}.service' for details.`, 1);
       if (verb === 'enable' || verb === 'disable') {
         s.enabled = verb === 'enable';
-        out += s.enabled ? `Created symlink /etc/systemd/system/multi-user.target.wants/${s.name}.service.\n` : `Removed symlink for ${s.name}.service.\n`;
+        out += s.enabled ? `Created symlink '/etc/systemd/system/multi-user.target.wants/${s.name}.service' → '/etc/systemd/system/${s.name}.service'.\n` : `Removed '/etc/systemd/system/multi-user.target.wants/${s.name}.service'.\n`;
         if (!f.now) continue;
         if (!s.enabled) { stopService(w, s); continue; }
       } else if (verb === 'stop') { stopService(w, s); continue; }
       else if (verb === 'reload') { if (s.name === 'prometheus') return COMMANDS['prom-reload']({ w, args: [] }); if (s.state === 'active') s.bound = configPort(w, s); continue; }
       else if (verb === 'restart') stopService(w, s);
-      else if (verb !== 'start') fail(`Unknown command verb ${verb}.`);
-      if (!startService(w, s)) return { out, err: `Job for ${s.name}.service failed because the control process exited with error code.\nSee "systemctl status ${s.name}" and "journalctl -u ${s.name}" for details.`, code: 1 };
+      if (!startService(w, s)) return { out, err: `Job for ${s.name}.service failed because the control process exited with error code.\nSee "systemctl status ${s.name}.service" and "journalctl -xeu ${s.name}.service" for details.`, code: 1 };
     }
     return out;
   },
   service: ({ w, args }) => linux.systemctl({ w, args: [args[1], args[0]] }),
   journalctl: ({ w, args }) => {
     const { f } = getopt(args, 'u n since p');
-    const src = f.u ? svc(w, f.u).log : Object.values(w.services).flatMap((s) => s.log);
+    const src = f.u ? w.services[String(f.u).replace(/\.service$/, '')]?.log ?? [] : Object.values(w.services).flatMap((s) => s.log);
     return src.slice(-(Number(f.n) || 200)).join('\n') || '-- No entries --';
   },
   nginx: ({ w, args }) => {
-    if (!args.includes('-t')) fail('only nginx -t is modelled here. Use systemctl to start it.');
+    if (!args.includes('-t')) fail('simulator: only nginx -t is simulated. systemctl starts it.');
     const s = svc(w, 'nginx');
     const bad = (s.requires ?? []).find((r) => r.file && r.re && !new RegExp(r.re, 'm').test(w.fs.get(r.file)?.c ?? ''));
     return bad ? { err: `${bad.err}\nnginx: configuration file /etc/nginx/nginx.conf test failed`, code: 1 } : { err: 'nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\nnginx: configuration file /etc/nginx/nginx.conf test is successful' };
   },
   edit: ({ w, args }) => {
-    const p = w.path(args.filter((a) => a[0] !== '-')[0] ?? fail('needs a file name'));
+    const p = w.path(args.filter((a) => a[0] !== '-')[0] ?? fail('simulator: the editor needs a file name'));
     if (w.fs.isDir(p)) fail(`${p}: Is a directory`);
-    if (w.fs.exists(p) ? !w.fs.can(p, 2) : !w.fs.can(dirname(p), 2)) fail(`${p}: Permission denied. Try sudo edit.`);
+    if (w.fs.exists(p) ? !w.fs.can(p, 2) : !w.fs.can(dirname(p), 2)) fail(`${p}: Permission denied`);
     w.edit = { path: p, root: w.user === 'root' };
     return `Opening ${p} in the editor.`;
   },
@@ -546,7 +598,8 @@ CI/CD      gh run list, gh run view --log-failed, gh secret set. Pushing a branc
 Monitoring promtool query instant, promtool check rules, amtool alert
 
 Pipes, redirects, &&, ||, $VARS, $(...), globs and heredocs work. Open files with: edit <file>
-Tab completes, Up recalls. Loops are not modelled.`;
+Tab completes, Up recalls. Loops are not simulated.
+Commands, options and errors are those of the real tools. A line that starts with "simulator:" is about this site.`;
 
 const HELP_DETAIL = {
   chmod: 'chmod MODE FILE\n  Octal: 640 = owner read+write, group read, others nothing.\n  Symbolic: u+x adds execute for the owner, go-w removes write from group and others.',
