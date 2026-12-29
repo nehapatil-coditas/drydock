@@ -96,7 +96,9 @@ export class World {
     if (this.pending) {
       const p = this.pending;
       this.pending = null;
-      res = line.trim() === 'yes' ? this.runArgv(p) : { out: `\n${p.includes('destroy') ? 'Destroy' : 'Apply'} cancelled.\n`, err: '', code: 1 };
+      // Terraform asks for the value of a variable, or for a yes.
+      if (p.name) res = this.runArgv([...p.argv, '-var', `${p.name}=${line}`]);
+      else { this.approved = line.trim() === 'yes'; res = this.approved ? this.runArgv(p.argv) : { out: `\n${p.approve} cancelled.\n`, err: '', code: 1 }; }
     } else if (this.nest) res = this.execNested(line);
     else res = this.runScript(line);
     this.lastCode = res.code;

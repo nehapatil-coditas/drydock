@@ -3,8 +3,8 @@
 // A place is [name, column, row, drawing, how many rows it covers]. The drawings are in art.js.
 // guess: the question before the story, its answers with the proof that must appear in the story, and the right one.
 // Status is one of: '' (idle), 'work', 'ok', 'bad', 'off'.
-const step = (say, more = {}) => ({ say, ...more });
-const pick = (id, label, ...options) => ({ id, label, options });
+export const step = (say, more = {}) => ({ say, ...more });
+export const pick = (id, label, ...options) => ({ id, label, options });
 
 const web = {
   id: 'web', cover: 'laptop', track: 'linux', title: 'What happens when you open a website', lessons: ['linux-services'],
@@ -226,6 +226,7 @@ export const SCENES = [web, git, build, run, k8s, cicd, aws, terraform, alert];
 export const sceneFor = (id) => SCENES.find((s) => s.id === id);
 export const sceneOf = (lesson) => SCENES.find((s) => s.lessons[0] === lesson) ?? SCENES.find((s) => s.lessons.includes(lesson));
 export const placesOf = (scene, choice) => (typeof scene.places === 'function' ? scene.places(choice) : scene.places);
+export const linksOf = (scene, choice) => (typeof scene.links === 'function' ? scene.links(choice) : scene.links);
 
 // The full picture after each step, so going back is as simple as going forward.
 export function frames(scene, choice) {

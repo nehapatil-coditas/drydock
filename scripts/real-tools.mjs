@@ -39,7 +39,7 @@ const docker = async () => {
 const kubectl = async () => {
   const read = (t) => { const flags = []; for (const m of t.matchAll(/^\s+(?:-(\w), )?--([\w-]+)=(.*):$/gm)) flag(flags, m[1], m[2], ['dry-run', 'cascade'].includes(m[2]) ? '?' : /^(true|false)$/.test(m[3]) ? '' : '='); return pack(flags); };
   const commands = (t) => [...t.matchAll(/^ {2}([a-z][\w-]*) {2,}\S/gm)].map((m) => m[1]);
-  const names = [...words('get describe logs apply create delete scale rollout set expose exec run edit patch label taint cordon uncordon drain top port-forward autoscale config explain diff version cluster-info'), 'create deployment', 'create configmap', 'create secret', 'create secret generic', 'create secret tls', 'create secret docker-registry', 'create namespace', 'rollout status', 'rollout history', 'rollout undo', 'rollout restart', 'rollout pause', 'rollout resume', 'set image', 'set env', 'set resources', 'config set-context', 'config current-context', 'config view', 'config use-context', 'config get-contexts', 'top pod', 'top node'];
+  const names = [...words('get describe logs apply create delete scale rollout set expose exec run edit patch label taint cordon uncordon drain top port-forward autoscale config explain diff version cluster-info api-resources wait'), 'create job', 'create cronjob', 'create ingress', 'create service', 'create service clusterip', 'create service nodeport', 'create service loadbalancer', 'create service externalname', 'create deployment', 'create configmap', 'create secret', 'create secret generic', 'create secret tls', 'create secret docker-registry', 'create namespace', 'rollout status', 'rollout history', 'rollout undo', 'rollout restart', 'rollout pause', 'rollout resume', 'set image', 'set env', 'set resources', 'config set-context', 'config current-context', 'config view', 'config use-context', 'config get-contexts', 'top pod', 'top node'];
   const texts = await all(names, (n) => run('kubectl', ...n.split(' '), '--help'));
   return { all: commands(await run('kubectl', '--help')).join(' '), global: read(await run('kubectl', 'options')), groups: Object.fromEntries(words('create rollout set config top').map((g) => [g, commands(texts[g]).join(' ')])), cmd: Object.fromEntries(names.map((n) => [n, read(texts[n])])) };
 };
@@ -106,12 +106,15 @@ const aws = async () => {
   const data = process.env.AWS_DATA ?? 'C:/Program Files/Amazon/AWSCLIV2/awscli/botocore/data';
   const kebab = (s) => s.replace(/(.)([A-Z][a-z]+)/g, '$1-$2').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
   const ops = {};
-  for (const s of words('iam s3 ec2 elbv2 autoscaling lambda logs rds sts')) {
+  for (const s of words('iam s3 ec2 elbv2 autoscaling cloudwatch lambda logs rds sts')) {
     const v = readdirSync(join(data, s)).sort().pop();
     ops[s === 's3' ? 's3api' : s] = Object.keys(JSON.parse(readFileSync(join(data, s, v, 'service-2.json'), 'utf8')).operations).map((x) => kebab(x)).sort().join(' ');
   }
   ops.s3 = 'ls website cp mv rm sync mb rb presign';
-  return { all: [...new Set([...readdirSync(data).filter((x) => !x.includes('.')), 's3api', 'configure', 'login', 'configservice', 'deploy', 'history', 'opsworks-cm', 'cli-dev', 'ddb', 'help'])].sort().join(' '), ops };
+  // The names that --filters accepts, from the documentation of each operation.
+  const ec2 = JSON.parse(readFileSync(join(data, 'ec2', readdirSync(join(data, 'ec2')).sort().pop(), 'service-2.json'), 'utf8'));
+  const filters = Object.fromEntries(words('Instances SecurityGroups Vpcs Subnets InternetGateways RouteTables Images').map((x) => [kebab(`Describe${x}`), [...ec2.shapes[ec2.operations[`Describe${x}`].input.shape].members.Filters.documentation.matchAll(/<li>\s*<p>\s*<code>([\w.-]+)<\/code>/g)].map((m) => m[1]).join(' ')]));
+  return { all: [...new Set([...readdirSync(data).filter((x) => !x.includes('.')), 's3api', 'configure', 'login', 'configservice', 'deploy', 'history', 'opsworks-cm', 'cli-dev', 'ddb', 'help'])].sort().join(' '), ops, filters };
 };
 
 const parts = Object.fromEntries(await Promise.all(Object.entries({ docker, kubectl, git, terraform, gnu, aws }).map(async ([k, f]) => [k, await f()])));

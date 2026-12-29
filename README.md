@@ -2,9 +2,10 @@
 
 A hands-on DevOps playground. You type real commands into a terminal in the browser, and a live diagram shows what they change.
 
-- 35 short lessons with examples you can run, a live diagram and a few questions: three for complete beginners, and one before each lab
+- 48 short lessons with examples you can run, a live diagram and a few questions: three for complete beginners, and one before each lab
 - 9 simulations of how things work: choose what goes wrong, guess how it ends, and watch what happens
-- 32 guided labs: Linux, Git, Docker, Kubernetes, CI/CD, AWS, Terraform and monitoring, from beginner to advanced. The commands you need are listed and explained next to the terminal
+- 45 guided labs: Linux, Git, Docker, Kubernetes, CI/CD, AWS, Terraform and monitoring, from beginner to advanced. In 13 of them you write Terraform or Kubernetes files yourself, most from an empty file. The commands you need are listed and explained next to the terminal
+- 7 architectures: whole systems, from one server to a complete delivery chain. Let something break, see which piece helps, and read what each piece does, what it is called in code and how it is paid
 - 14 incidents: something is broken, you get the page and a terminal, and any fix that works counts
 - A sandbox with every tool, where the site can break something for you to find, and a searchable reference of words and commands
 - A shop on the home page that you can break: crash a copy, change the traffic, and watch Kubernetes repair it
@@ -35,12 +36,15 @@ Set these headers on the host as well: `X-Content-Type-Options: nosniff`, `X-Fra
 
 The labs run in a simulator written for this project. Wrong commands, unknown options and missing arguments fail as they do in reality: `public/js/sim/guard.js` checks each command against lists taken from the real tools, and answers with their text and exit code. `node scripts/real-tools.mjs` makes the lists again (`public/js/sim/real.js`) from the tools installed on your computer. It only asks them for help.
 
+What Terraform and kubectl answer to real files is recorded too. `node scripts/record-terraform.mjs` and `node scripts/record-kubectl.mjs` run the installed tools on small examples and on hundreds of typical mistakes, and save the answers in `tests/fixtures/`. `npm test` compares the simulator with them. The kubectl script talks to a small stand-in server on your computer, never to a cluster, so messages that only a real API server gives are written from documentation and experience.
+
 It is not a full implementation of any tool. When something is real but missing here, the message starts with `simulator:`. Some known differences:
 
 - A real option that the labs do not need is accepted, but may have no effect
 - `--help` lists the options, without the explanations of the real tool
-- AWS lists are printed as tables, and `--query` and `--filters` are not available. Lambda runs only simple functions.
+- AWS answers have the names and the nesting of the real tool, but leave out fields that this small account knows nothing about. A few real filters are not available, and say so. Lambda runs only simple functions.
 - Writing to a read-only container mount is ignored without an error.
+- Terraform modules, data sources and remote state, and Kubernetes StatefulSets, DaemonSets, autoscalers and Helm are not simulated. The answer says so.
 - Shell loops and arithmetic are not supported.
 
 ## Progress

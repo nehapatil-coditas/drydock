@@ -1,0 +1,591 @@
+[
+ {
+  "name": "two",
+  "code": "variable \"size\" {\n  default = \"small\"\n}\nresource \"terraform_data\" \"a\" {\n  input = \"x-${var.size}\"\n}\nresource \"terraform_data\" \"b\" {\n  input = terraform_data.a.id\n}\noutput \"a_id\" {\n  value = terraform_data.a.id\n}\noutput \"size\" {\n  value = var.size\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "Success! The configuration is valid.\n\n",
+    "code": 0
+   },
+   {
+    "cmd": "plan",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be created\n  + resource \"terraform_data\" \"a\" {\n      + id     = (known after apply)\n      + input  = \"x-small\"\n      + output = (known after apply)\n    }\n\n  # terraform_data.b will be created\n  + resource \"terraform_data\" \"b\" {\n      + id     = (known after apply)\n      + input  = (known after apply)\n      + output = (known after apply)\n    }\n\nPlan: 2 to add, 0 to change, 0 to destroy.\n\nChanges to Outputs:\n  + a_id = (known after apply)\n  + size = \"small\"\n\n─────────────────────────────────────────────────────────────────────────────\n\nNote: You didn't use the -out option to save this plan, so Terraform can't\nguarantee to take exactly these actions if you run \"terraform apply\" now.\n",
+    "code": 0
+   },
+   {
+    "cmd": "apply -auto-approve",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be created\n  + resource \"terraform_data\" \"a\" {\n      + id     = (known after apply)\n      + input  = \"x-small\"\n      + output = (known after apply)\n    }\n\n  # terraform_data.b will be created\n  + resource \"terraform_data\" \"b\" {\n      + id     = (known after apply)\n      + input  = (known after apply)\n      + output = (known after apply)\n    }\n\nPlan: 2 to add, 0 to change, 0 to destroy.\n\nChanges to Outputs:\n  + a_id = (known after apply)\n  + size = \"small\"\nterraform_data.a: Creating...\nterraform_data.a: Creation complete after 0s [id=0a204a82-6e07-bfa7-abe3-a04183ea997c]\nterraform_data.b: Creating...\nterraform_data.b: Creation complete after 0s [id=b8ca6211-b15e-04cc-9c76-44c9a2c39a5e]\n\nApply complete! Resources: 2 added, 0 changed, 0 destroyed.\n\nOutputs:\n\na_id = \"0a204a82-6e07-bfa7-abe3-a04183ea997c\"\nsize = \"small\"\n",
+    "code": 0
+   },
+   {
+    "cmd": "plan",
+    "out": "terraform_data.a: Refreshing state... [id=0a204a82-6e07-bfa7-abe3-a04183ea997c]\nterraform_data.b: Refreshing state... [id=b8ca6211-b15e-04cc-9c76-44c9a2c39a5e]\n\nNo changes. Your infrastructure matches the configuration.\n\nTerraform has compared your real infrastructure against your configuration\nand found no differences, so no changes are needed.\n",
+    "code": 0
+   },
+   {
+    "cmd": "output",
+    "out": "a_id = \"0a204a82-6e07-bfa7-abe3-a04183ea997c\"\nsize = \"small\"\n",
+    "code": 0
+   },
+   {
+    "cmd": "output size",
+    "out": "\"small\"\n",
+    "code": 0
+   },
+   {
+    "cmd": "output -raw size",
+    "out": "small",
+    "code": 0
+   },
+   {
+    "cmd": "state list",
+    "out": "terraform_data.a\nterraform_data.b\n",
+    "code": 0
+   },
+   {
+    "cmd": "state show terraform_data.a",
+    "out": "# terraform_data.a:\nresource \"terraform_data\" \"a\" {\n    id     = \"0a204a82-6e07-bfa7-abe3-a04183ea997c\"\n    input  = \"x-small\"\n    output = \"x-small\"\n}\n",
+    "code": 0
+   },
+   {
+    "cmd": "destroy -auto-approve",
+    "out": "terraform_data.a: Refreshing state... [id=0a204a82-6e07-bfa7-abe3-a04183ea997c]\nterraform_data.b: Refreshing state... [id=b8ca6211-b15e-04cc-9c76-44c9a2c39a5e]\n\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  - destroy\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be destroyed\n  - resource \"terraform_data\" \"a\" {\n      - id     = \"0a204a82-6e07-bfa7-abe3-a04183ea997c\" -> null\n      - input  = \"x-small\" -> null\n      - output = \"x-small\" -> null\n    }\n\n  # terraform_data.b will be destroyed\n  - resource \"terraform_data\" \"b\" {\n      - id     = \"b8ca6211-b15e-04cc-9c76-44c9a2c39a5e\" -> null\n      - input  = \"0a204a82-6e07-bfa7-abe3-a04183ea997c\" -> null\n      - output = \"0a204a82-6e07-bfa7-abe3-a04183ea997c\" -> null\n    }\n\nPlan: 0 to add, 0 to change, 2 to destroy.\n\nChanges to Outputs:\n  - a_id = \"0a204a82-6e07-bfa7-abe3-a04183ea997c\" -> null\n  - size = \"small\" -> null\nterraform_data.b: Destroying... [id=b8ca6211-b15e-04cc-9c76-44c9a2c39a5e]\nterraform_data.b: Destruction complete after 0s\nterraform_data.a: Destroying... [id=0a204a82-6e07-bfa7-abe3-a04183ea997c]\nterraform_data.a: Destruction complete after 0s\n\nDestroy complete! Resources: 2 destroyed.\n",
+    "code": 0
+   },
+   {
+    "cmd": "destroy -auto-approve",
+    "out": "\nNo changes. No objects need to be destroyed.\n\nEither you have not created any objects yet or the existing objects were\nalready deleted outside of Terraform.\n\nDestroy complete! Resources: 0 destroyed.\n",
+    "code": 0
+   },
+   {
+    "cmd": "output",
+    "out": "\nWarning: No outputs found\n\nThe state file either has no outputs defined, or all the defined outputs are\nempty. Please define an output in your configuration with the `output`\nkeyword and run `terraform refresh` for it to become available. If you are\nusing interpolation, please verify the interpolated value is not empty. You\ncan use the `terraform console` command to assist.\n",
+    "code": 0
+   }
+  ]
+ },
+ {
+  "name": "change",
+  "code": "variable \"tag\" { default = \"one\" }\nresource \"terraform_data\" \"a\" {\n  input = { Name = var.tag, Team = \"x\" }\n}\nresource \"terraform_data\" \"b\" {\n  input            = \"k\"\n  triggers_replace = var.tag\n}\n",
+  "runs": [
+   {
+    "cmd": "apply -auto-approve",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be created\n  + resource \"terraform_data\" \"a\" {\n      + id     = (known after apply)\n      + input  = {\n          + Name = \"one\"\n          + Team = \"x\"\n        }\n      + output = (known after apply)\n    }\n\n  # terraform_data.b will be created\n  + resource \"terraform_data\" \"b\" {\n      + id               = (known after apply)\n      + input            = \"k\"\n      + output           = (known after apply)\n      + triggers_replace = \"one\"\n    }\n\nPlan: 2 to add, 0 to change, 0 to destroy.\nterraform_data.a: Creating...\nterraform_data.b: Creating...\nterraform_data.b: Creation complete after 0s [id=8a37987b-42bf-b85f-e417-e31f08987316]\nterraform_data.a: Creation complete after 0s [id=9fee749b-a9e5-a352-34ba-be19575d9a2e]\n\nApply complete! Resources: 2 added, 0 changed, 0 destroyed.\n",
+    "code": 0
+   },
+   {
+    "cmd": "plan -var tag=two",
+    "out": "terraform_data.b: Refreshing state... [id=8a37987b-42bf-b85f-e417-e31f08987316]\nterraform_data.a: Refreshing state... [id=9fee749b-a9e5-a352-34ba-be19575d9a2e]\n\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  ~ update in-place\n-/+ destroy and then create replacement\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be updated in-place\n  ~ resource \"terraform_data\" \"a\" {\n        id     = \"9fee749b-a9e5-a352-34ba-be19575d9a2e\"\n      ~ input  = {\n          ~ Name = \"one\" -> \"two\"\n            # (1 unchanged attribute hidden)\n        }\n      ~ output = {\n          - Name = \"one\"\n          - Team = \"x\"\n        } -> (known after apply)\n    }\n\n  # terraform_data.b must be replaced\n-/+ resource \"terraform_data\" \"b\" {\n      ~ id               = \"8a37987b-42bf-b85f-e417-e31f08987316\" -> (known after apply)\n      ~ output           = \"k\" -> (known after apply)\n      ~ triggers_replace = \"one\" -> \"two\"\n        # (1 unchanged attribute hidden)\n    }\n\nPlan: 1 to add, 1 to change, 1 to destroy.\n\n─────────────────────────────────────────────────────────────────────────────\n\nNote: You didn't use the -out option to save this plan, so Terraform can't\nguarantee to take exactly these actions if you run \"terraform apply\" now.\n",
+    "code": 0
+   },
+   {
+    "cmd": "apply -auto-approve -var tag=two",
+    "out": "terraform_data.b: Refreshing state... [id=8a37987b-42bf-b85f-e417-e31f08987316]\nterraform_data.a: Refreshing state... [id=9fee749b-a9e5-a352-34ba-be19575d9a2e]\n\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  ~ update in-place\n-/+ destroy and then create replacement\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be updated in-place\n  ~ resource \"terraform_data\" \"a\" {\n        id     = \"9fee749b-a9e5-a352-34ba-be19575d9a2e\"\n      ~ input  = {\n          ~ Name = \"one\" -> \"two\"\n            # (1 unchanged attribute hidden)\n        }\n      ~ output = {\n          - Name = \"one\"\n          - Team = \"x\"\n        } -> (known after apply)\n    }\n\n  # terraform_data.b must be replaced\n-/+ resource \"terraform_data\" \"b\" {\n      ~ id               = \"8a37987b-42bf-b85f-e417-e31f08987316\" -> (known after apply)\n      ~ output           = \"k\" -> (known after apply)\n      ~ triggers_replace = \"one\" -> \"two\"\n        # (1 unchanged attribute hidden)\n    }\n\nPlan: 1 to add, 1 to change, 1 to destroy.\nterraform_data.b: Destroying... [id=8a37987b-42bf-b85f-e417-e31f08987316]\nterraform_data.b: Destruction complete after 0s\nterraform_data.a: Modifying... [id=9fee749b-a9e5-a352-34ba-be19575d9a2e]\nterraform_data.a: Modifications complete after 0s [id=9fee749b-a9e5-a352-34ba-be19575d9a2e]\nterraform_data.b: Creating...\nterraform_data.b: Creation complete after 0s [id=ac4b9429-4a69-cceb-d892-05ea5220c5ce]\n\nApply complete! Resources: 1 added, 1 changed, 1 destroyed.\n",
+    "code": 0
+   },
+   {
+    "cmd": "plan -var tag=two",
+    "out": "terraform_data.b: Refreshing state... [id=ac4b9429-4a69-cceb-d892-05ea5220c5ce]\nterraform_data.a: Refreshing state... [id=9fee749b-a9e5-a352-34ba-be19575d9a2e]\n\nNo changes. Your infrastructure matches the configuration.\n\nTerraform has compared your real infrastructure against your configuration\nand found no differences, so no changes are needed.\n",
+    "code": 0
+   }
+  ]
+ },
+ {
+  "name": "typed",
+  "code": "variable \"n\" {\n  type    = number\n  default = 2\n  validation {\n    condition     = var.n < 5\n    error_message = \"At most 4.\"\n  }\n}\nvariable \"m\" {\n  type    = map(string)\n  default = { a = \"x\", b = \"y\" }\n}\nresource \"terraform_data\" \"c\" {\n  count = var.n\n  input = \"c${count.index}\"\n}\nresource \"terraform_data\" \"m\" {\n  for_each = var.m\n  input    = { name = each.key, v = each.value, list = [\"a\", \"b\"] }\n}\noutput \"all\" { value = [for k, v in terraform_data.m : k] }\noutput \"splat\" { value = terraform_data.c[*].input }\n",
+  "runs": [
+   {
+    "cmd": "plan",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.c[0] will be created\n  + resource \"terraform_data\" \"c\" {\n      + id     = (known after apply)\n      + input  = \"c0\"\n      + output = (known after apply)\n    }\n\n  # terraform_data.c[1] will be created\n  + resource \"terraform_data\" \"c\" {\n      + id     = (known after apply)\n      + input  = \"c1\"\n      + output = (known after apply)\n    }\n\n  # terraform_data.m[\"a\"] will be created\n  + resource \"terraform_data\" \"m\" {\n      + id     = (known after apply)\n      + input  = {\n          + list = [\n              + \"a\",\n              + \"b\",\n            ]\n          + name = \"a\"\n          + v    = \"x\"\n        }\n      + output = (known after apply)\n    }\n\n  # terraform_data.m[\"b\"] will be created\n  + resource \"terraform_data\" \"m\" {\n      + id     = (known after apply)\n      + input  = {\n          + list = [\n              + \"a\",\n              + \"b\",\n            ]\n          + name = \"b\"\n          + v    = \"y\"\n        }\n      + output = (known after apply)\n    }\n\nPlan: 4 to add, 0 to change, 0 to destroy.\n\nChanges to Outputs:\n  + all   = [\n      + \"a\",\n      + \"b\",\n    ]\n  + splat = [\n      + \"c0\",\n      + \"c1\",\n    ]\n\n─────────────────────────────────────────────────────────────────────────────\n\nNote: You didn't use the -out option to save this plan, so Terraform can't\nguarantee to take exactly these actions if you run \"terraform apply\" now.\n",
+    "code": 0
+   },
+   {
+    "cmd": "apply -auto-approve",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.c[0] will be created\n  + resource \"terraform_data\" \"c\" {\n      + id     = (known after apply)\n      + input  = \"c0\"\n      + output = (known after apply)\n    }\n\n  # terraform_data.c[1] will be created\n  + resource \"terraform_data\" \"c\" {\n      + id     = (known after apply)\n      + input  = \"c1\"\n      + output = (known after apply)\n    }\n\n  # terraform_data.m[\"a\"] will be created\n  + resource \"terraform_data\" \"m\" {\n      + id     = (known after apply)\n      + input  = {\n          + list = [\n              + \"a\",\n              + \"b\",\n            ]\n          + name = \"a\"\n          + v    = \"x\"\n        }\n      + output = (known after apply)\n    }\n\n  # terraform_data.m[\"b\"] will be created\n  + resource \"terraform_data\" \"m\" {\n      + id     = (known after apply)\n      + input  = {\n          + list = [\n              + \"a\",\n              + \"b\",\n            ]\n          + name = \"b\"\n          + v    = \"y\"\n        }\n      + output = (known after apply)\n    }\n\nPlan: 4 to add, 0 to change, 0 to destroy.\n\nChanges to Outputs:\n  + all   = [\n      + \"a\",\n      + \"b\",\n    ]\n  + splat = [\n      + \"c0\",\n      + \"c1\",\n    ]\nterraform_data.c[1]: Creating...\nterraform_data.c[0]: Creating...\nterraform_data.m[\"b\"]: Creating...\nterraform_data.c[0]: Creation complete after 0s [id=682edd9e-93f7-31fe-d2fc-51467304e2d4]\nterraform_data.m[\"a\"]: Creating...\nterraform_data.c[1]: Creation complete after 0s [id=6e37917f-f6d3-72e4-bf58-504ec0c7e02e]\nterraform_data.m[\"a\"]: Creation complete after 0s [id=91fd7259-0459-56d0-1b92-3065f99d67c6]\nterraform_data.m[\"b\"]: Creation complete after 0s [id=a8ab3f94-6b5e-6177-1458-4b94522a2e6a]\n\nApply complete! Resources: 4 added, 0 changed, 0 destroyed.\n\nOutputs:\n\nall = [\n  \"a\",\n  \"b\",\n]\nsplat = [\n  \"c0\",\n  \"c1\",\n]\n",
+    "code": 0
+   },
+   {
+    "cmd": "output",
+    "out": "all = [\n  \"a\",\n  \"b\",\n]\nsplat = [\n  \"c0\",\n  \"c1\",\n]\n",
+    "code": 0
+   },
+   {
+    "cmd": "plan -var n=1",
+    "out": "terraform_data.c[1]: Refreshing state... [id=6e37917f-f6d3-72e4-bf58-504ec0c7e02e]\nterraform_data.c[0]: Refreshing state... [id=682edd9e-93f7-31fe-d2fc-51467304e2d4]\nterraform_data.m[\"a\"]: Refreshing state... [id=91fd7259-0459-56d0-1b92-3065f99d67c6]\nterraform_data.m[\"b\"]: Refreshing state... [id=a8ab3f94-6b5e-6177-1458-4b94522a2e6a]\n\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  - destroy\n\nTerraform will perform the following actions:\n\n  # terraform_data.c[1] will be destroyed\n  # (because index [1] is out of range for count)\n  - resource \"terraform_data\" \"c\" {\n      - id     = \"6e37917f-f6d3-72e4-bf58-504ec0c7e02e\" -> null\n      - input  = \"c1\" -> null\n      - output = \"c1\" -> null\n    }\n\nPlan: 0 to add, 0 to change, 1 to destroy.\n\nChanges to Outputs:\n  ~ splat = [\n        \"c0\",\n      - \"c1\",\n    ]\n\n─────────────────────────────────────────────────────────────────────────────\n\nNote: You didn't use the -out option to save this plan, so Terraform can't\nguarantee to take exactly these actions if you run \"terraform apply\" now.\n",
+    "code": 0
+   },
+   {
+    "cmd": "plan -var n=7",
+    "out": "terraform_data.m[\"a\"]: Refreshing state... [id=91fd7259-0459-56d0-1b92-3065f99d67c6]\nterraform_data.m[\"b\"]: Refreshing state... [id=a8ab3f94-6b5e-6177-1458-4b94522a2e6a]\n\nPlanning failed. Terraform encountered an error while generating this plan.\n\n\nError: Invalid value for variable\n\n  on main.tf line 1:\n   1: variable \"n\" {\n    ├────────────────\n    │ var.n is 7\n\nAt most 4.\n\nThis was checked by the validation rule at main.tf:4,3-13.\n",
+    "code": 1
+   },
+   {
+    "cmd": "state list",
+    "out": "terraform_data.c[0]\nterraform_data.c[1]\nterraform_data.m[\"a\"]\nterraform_data.m[\"b\"]\n",
+    "code": 0
+   }
+  ]
+ },
+ {
+  "name": "only outputs",
+  "code": "output \"a\" { value = \"hello\" }\n",
+  "runs": [
+   {
+    "cmd": "plan",
+    "out": "\nChanges to Outputs:\n  + a = \"hello\"\n\nYou can apply this plan to save these new output values to the Terraform\nstate, without changing any real infrastructure.\n\n─────────────────────────────────────────────────────────────────────────────\n\nNote: You didn't use the -out option to save this plan, so Terraform can't\nguarantee to take exactly these actions if you run \"terraform apply\" now.\n",
+    "code": 0
+   },
+   {
+    "cmd": "apply -auto-approve",
+    "out": "\nChanges to Outputs:\n  + a = \"hello\"\n\nYou can apply this plan to save these new output values to the Terraform\nstate, without changing any real infrastructure.\n\nApply complete! Resources: 0 added, 0 changed, 0 destroyed.\n\nOutputs:\n\na = \"hello\"\n",
+    "code": 0
+   }
+  ]
+ },
+ {
+  "name": "secret",
+  "code": "variable \"pw\" {\n  default   = \"s3cret\"\n  sensitive = true\n}\nresource \"terraform_data\" \"a\" {\n  input = var.pw\n}\noutput \"o\" {\n  value     = var.pw\n  sensitive = true\n}\n",
+  "runs": [
+   {
+    "cmd": "plan",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be created\n  + resource \"terraform_data\" \"a\" {\n      + id     = (known after apply)\n      + input  = (sensitive value)\n      + output = (known after apply)\n    }\n\nPlan: 1 to add, 0 to change, 0 to destroy.\n\nChanges to Outputs:\n  + o = (sensitive value)\n\n─────────────────────────────────────────────────────────────────────────────\n\nNote: You didn't use the -out option to save this plan, so Terraform can't\nguarantee to take exactly these actions if you run \"terraform apply\" now.\n",
+    "code": 0
+   },
+   {
+    "cmd": "apply -auto-approve",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be created\n  + resource \"terraform_data\" \"a\" {\n      + id     = (known after apply)\n      + input  = (sensitive value)\n      + output = (known after apply)\n    }\n\nPlan: 1 to add, 0 to change, 0 to destroy.\n\nChanges to Outputs:\n  + o = (sensitive value)\nterraform_data.a: Creating...\nterraform_data.a: Creation complete after 0s [id=015e9f6f-8fdf-643c-3681-fdb840466dfc]\n\nApply complete! Resources: 1 added, 0 changed, 0 destroyed.\n\nOutputs:\n\no = <sensitive>\n",
+    "code": 0
+   },
+   {
+    "cmd": "output",
+    "out": "o = <sensitive>\n",
+    "code": 0
+   }
+  ]
+ },
+ {
+  "name": "secret output",
+  "code": "variable \"pw\" {\n  default   = \"s3cret\"\n  sensitive = true\n}\nresource \"terraform_data\" \"a\" {\n  input = var.pw\n}\noutput \"o\" {\n  value = var.pw\n}\n",
+  "runs": [
+   {
+    "cmd": "plan",
+    "out": "\nError: Output refers to sensitive values\n\n  on main.tf line 8:\n   8: output \"o\" {\n\nTo reduce the risk of accidentally exporting sensitive data that was intended\nto be only internal, Terraform requires that any root module output\ncontaining sensitive data be explicitly marked as sensitive, to confirm your\nintent.\n\nIf you do intend to export this data, annotate the output value as sensitive\nby adding the following argument:\n    sensitive = true\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "prevent",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = \"x\"\n  lifecycle {\n    prevent_destroy = true\n  }\n}\n",
+  "runs": [
+   {
+    "cmd": "apply -auto-approve",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be created\n  + resource \"terraform_data\" \"a\" {\n      + id     = (known after apply)\n      + input  = \"x\"\n      + output = (known after apply)\n    }\n\nPlan: 1 to add, 0 to change, 0 to destroy.\nterraform_data.a: Creating...\nterraform_data.a: Creation complete after 0s [id=6b58548d-4068-897d-fd13-97d480276657]\n\nApply complete! Resources: 1 added, 0 changed, 0 destroyed.\n",
+    "code": 0
+   },
+   {
+    "cmd": "destroy -auto-approve",
+    "out": "terraform_data.a: Refreshing state... [id=6b58548d-4068-897d-fd13-97d480276657]\n\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  - destroy\n\nTerraform planned the following actions, but then encountered a problem:\n\n  # terraform_data.a will be destroyed\n  - resource \"terraform_data\" \"a\" {\n      - id     = \"6b58548d-4068-897d-fd13-97d480276657\" -> null\n      - input  = \"x\" -> null\n      - output = \"x\" -> null\n    }\n\nPlan: 0 to add, 0 to change, 1 to destroy.\n\nError: Instance cannot be destroyed\n\n  on main.tf line 1:\n   1: resource \"terraform_data\" \"a\" {\n\nResource terraform_data.a has lifecycle.prevent_destroy set, but the plan\ncalls for this resource to be destroyed. To avoid this error and continue\nwith the plan, either disable lifecycle.prevent_destroy or reduce the scope\nof the plan using the -target option.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "nested",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = { Name = \"x\", list = [\"a\", \"b\"], deep = { n = 1, ok = true } }\n}\noutput \"o\" {\n  value = terraform_data.a.output\n}\n",
+  "runs": [
+   {
+    "cmd": "apply -auto-approve",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be created\n  + resource \"terraform_data\" \"a\" {\n      + id     = (known after apply)\n      + input  = {\n          + Name = \"x\"\n          + deep = {\n              + n  = 1\n              + ok = true\n            }\n          + list = [\n              + \"a\",\n              + \"b\",\n            ]\n        }\n      + output = (known after apply)\n    }\n\nPlan: 1 to add, 0 to change, 0 to destroy.\n\nChanges to Outputs:\n  + o = (known after apply)\nterraform_data.a: Creating...\nterraform_data.a: Creation complete after 0s [id=e07dd864-77d9-00a9-4ff0-21fe370e822c]\n\nApply complete! Resources: 1 added, 0 changed, 0 destroyed.\n\nOutputs:\n\no = {\n  \"Name\" = \"x\"\n  \"deep\" = {\n    \"n\" = 1\n    \"ok\" = true\n  }\n  \"list\" = [\n    \"a\",\n    \"b\",\n  ]\n}\n",
+    "code": 0
+   },
+   {
+    "cmd": "state show terraform_data.a",
+    "out": "# terraform_data.a:\nresource \"terraform_data\" \"a\" {\n    id     = \"e07dd864-77d9-00a9-4ff0-21fe370e822c\"\n    input  = {\n        Name = \"x\"\n        deep = {\n            n  = 1\n            ok = true\n        }\n        list = [\n            \"a\",\n            \"b\",\n        ]\n    }\n    output = {\n        Name = \"x\"\n        deep = {\n            n  = 1\n            ok = true\n        }\n        list = [\n            \"a\",\n            \"b\",\n        ]\n    }\n}\n",
+    "code": 0
+   },
+   {
+    "cmd": "output",
+    "out": "o = {\n  \"Name\" = \"x\"\n  \"deep\" = {\n    \"n\" = 1\n    \"ok\" = true\n  }\n  \"list\" = [\n    \"a\",\n    \"b\",\n  ]\n}\n",
+    "code": 0
+   },
+   {
+    "cmd": "destroy -auto-approve",
+    "out": "terraform_data.a: Refreshing state... [id=e07dd864-77d9-00a9-4ff0-21fe370e822c]\n\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  - destroy\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be destroyed\n  - resource \"terraform_data\" \"a\" {\n      - id     = \"e07dd864-77d9-00a9-4ff0-21fe370e822c\" -> null\n      - input  = {\n          - Name = \"x\"\n          - deep = {\n              - n  = 1\n              - ok = true\n            }\n          - list = [\n              - \"a\",\n              - \"b\",\n            ]\n        } -> null\n      - output = {\n          - Name = \"x\"\n          - deep = {\n              - n  = 1\n              - ok = true\n            }\n          - list = [\n              - \"a\",\n              - \"b\",\n            ]\n        } -> null\n    }\n\nPlan: 0 to add, 0 to change, 1 to destroy.\n\nChanges to Outputs:\n  - o = {\n      - Name = \"x\"\n      - deep = {\n          - n  = 1\n          - ok = true\n        }\n      - list = [\n          - \"a\",\n          - \"b\",\n        ]\n    } -> null\nterraform_data.a: Destroying... [id=e07dd864-77d9-00a9-4ff0-21fe370e822c]\nterraform_data.a: Destruction complete after 0s\n\nDestroy complete! Resources: 1 destroyed.\n",
+    "code": 0
+   }
+  ]
+ },
+ {
+  "name": "list change",
+  "code": "variable \"l\" {\n  type    = list(string)\n  default = [\"a\", \"b\", \"c\", \"d\"]\n}\nresource \"terraform_data\" \"a\" {\n  input = var.l\n}\n",
+  "runs": [
+   {
+    "cmd": "apply -auto-approve",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be created\n  + resource \"terraform_data\" \"a\" {\n      + id     = (known after apply)\n      + input  = [\n          + \"a\",\n          + \"b\",\n          + \"c\",\n          + \"d\",\n        ]\n      + output = (known after apply)\n    }\n\nPlan: 1 to add, 0 to change, 0 to destroy.\nterraform_data.a: Creating...\nterraform_data.a: Creation complete after 0s [id=e8aa28b7-8eeb-5f11-dc0b-a412c045eca9]\n\nApply complete! Resources: 1 added, 0 changed, 0 destroyed.\n",
+    "code": 0
+   },
+   {
+    "cmd": "plan -var l=[\"a\",\"b\",\"d\",\"e\"]",
+    "out": "terraform_data.a: Refreshing state... [id=e8aa28b7-8eeb-5f11-dc0b-a412c045eca9]\n\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  ~ update in-place\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be updated in-place\n  ~ resource \"terraform_data\" \"a\" {\n        id     = \"e8aa28b7-8eeb-5f11-dc0b-a412c045eca9\"\n      ~ input  = [\n            # (1 unchanged element hidden)\n            \"b\",\n          ~ \"c\" -> \"d\",\n          ~ \"d\" -> \"e\",\n        ]\n      ~ output = [\n          - \"a\",\n          - \"b\",\n          - \"c\",\n          - \"d\",\n        ] -> (known after apply)\n    }\n\nPlan: 0 to add, 1 to change, 0 to destroy.\n\n─────────────────────────────────────────────────────────────────────────────\n\nNote: You didn't use the -out option to save this plan, so Terraform can't\nguarantee to take exactly these actions if you run \"terraform apply\" now.\n",
+    "code": 0
+   }
+  ]
+ },
+ {
+  "name": "no value",
+  "code": "variable \"size\" {\n  type        = string\n  description = \"How big\"\n}\nresource \"terraform_data\" \"a\" {\n  input = var.size\n}\n",
+  "runs": [
+   {
+    "cmd": "plan -input=false",
+    "out": "\nError: No value for required variable\n\n  on main.tf line 1:\n   1: variable \"size\" {\n\nThe root module input variable \"size\" is not set, and has no default value.\nUse a -var or -var-file command line argument to provide a value for this\nvariable.\n",
+    "code": 1
+   },
+   {
+    "cmd": "plan -input=false -var size=big",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be created\n  + resource \"terraform_data\" \"a\" {\n      + id     = (known after apply)\n      + input  = \"big\"\n      + output = (known after apply)\n    }\n\nPlan: 1 to add, 0 to change, 0 to destroy.\n\n─────────────────────────────────────────────────────────────────────────────\n\nNote: You didn't use the -out option to save this plan, so Terraform can't\nguarantee to take exactly these actions if you run \"terraform apply\" now.\n",
+    "code": 0
+   },
+   {
+    "cmd": "plan -input=false -var sixe=big",
+    "out": "\nError: Value for undeclared variable\n\nA variable named \"sixe\" was assigned on the command line, but the root module\ndoes not declare a variable of that name. To use this value, add a \"variable\"\nblock to the configuration.\n\nError: No value for required variable\n\n  on main.tf line 1:\n   1: variable \"size\" {\n\nThe root module input variable \"size\" is not set, and has no default value.\nUse a -var or -var-file command line argument to provide a value for this\nvariable.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "resource name",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = terraform_data.zz.id\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Reference to undeclared resource\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input = terraform_data.zz.id\n\nA managed resource \"terraform_data\" \"zz\" has not been declared in the root\nmodule.\n",
+    "code": 1
+   },
+   {
+    "cmd": "plan",
+    "out": "\nError: Reference to undeclared resource\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input = terraform_data.zz.id\n\nA managed resource \"terraform_data\" \"zz\" has not been declared in the root\nmodule.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "argument",
+  "code": "resource \"terraform_data\" \"a\" {\n  inputt = \"x\"\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Unsupported argument\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   inputt = \"x\"\n\nAn argument named \"inputt\" is not expected here. Did you mean \"input\"?\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "var and local",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = var.size\n}\noutput \"o\" {\n  value = local.nothing\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Reference to undeclared input variable\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input = var.size\n\nAn input variable with the name \"size\" has not been declared. This variable\ncan be declared with a variable \"size\" {} block.\n\nError: Reference to undeclared local value\n\n  on main.tf line 5, in output \"o\":\n   5:   value = local.nothing\n\nA local value with the name \"nothing\" has not been declared.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "var typo",
+  "code": "variable \"size\" {\n  default = 1\n}\noutput \"o\" {\n  value = var.sise\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Reference to undeclared input variable\n\n  on main.tf line 5, in output \"o\":\n   5:   value = var.sise\n\nAn input variable with the name \"sise\" has not been declared. Did you mean\n\"size\"?\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "attribute",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = 1\n}\noutput \"o\" {\n  value = terraform_data.a.ip\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Unsupported attribute\n\n  on main.tf line 5, in output \"o\":\n   5:   value = terraform_data.a.ip\n\nThis object has no argument, nested block, or exported attribute named \"ip\".\nDid you mean \"id\"?\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "unclosed",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = \"x\"\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Unclosed configuration block\n\n  on main.tf line 1, in resource \"terraform_data\" \"a\":\n   1: resource \"terraform_data\" \"a\" {\n\nThere is no closing brace for this block before the end of the file. This may\nbe caused by incorrect brace nesting elsewhere in this file.\n",
+    "code": 1
+   },
+   {
+    "cmd": "fmt",
+    "out": "\nError: Unclosed configuration block\n\n  on main.tf line 1, in resource \"terraform_data\" \"a\":\n   1: resource \"terraform_data\" \"a\" {\n\nThere is no closing brace for this block before the end of the file. This may\nbe caused by incorrect brace nesting elsewhere in this file.\n\n",
+    "code": 2
+   }
+  ]
+ },
+ {
+  "name": "bare word",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = eu-west-1\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Invalid reference\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input = eu-west-1\n\nA reference to a resource type must be followed by at least one attribute\naccess, specifying the resource name.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "twice",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = \"x\"\n}\nresource \"terraform_data\" \"a\" {\n  input = \"y\"\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Duplicate resource \"terraform_data\" configuration\n\n  on main.tf line 4:\n   4: resource \"terraform_data\" \"a\" {\n\nA terraform_data resource named \"a\" was already declared at main.tf:1,1-30.\nResource names must be unique per type in each module.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "no name",
+  "code": "resource \"terraform_data\" {\n  input = \"x\"\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Missing name for resource\n\n  on main.tf line 1, in resource \"terraform_data\":\n   1: resource \"terraform_data\" {\n\nAll resource blocks must have 2 labels (type, name).\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "colon",
+  "code": "resource \"terraform_data\" \"a\" {\n  input: \"x\"\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Argument or block definition required\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input: \"x\"\n\nAn argument or block definition is required here. To set an argument, use the\nequals sign \"=\" to introduce the argument value.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "block name",
+  "code": "resurce \"terraform_data\" \"a\" {\n  input = \"x\"\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Unsupported block type\n\n  on main.tf line 1:\n   1: resurce \"terraform_data\" \"a\" {\n\nBlocks of type \"resurce\" are not expected here. Did you mean \"resource\"?\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "output without value",
+  "code": "output \"o\" {\n}\nvariable \"x\" {\n  defualt = 1\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Missing required argument\n\n  on main.tf line 1, in output \"o\":\n   1: output \"o\" {\n\nThe argument \"value\" is required, but no definition was found.\n\nError: Unsupported argument\n\n  on main.tf line 4, in variable \"x\":\n   4:   defualt = 1\n\nAn argument named \"defualt\" is not expected here. Did you mean \"default\"?\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "cycle",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = terraform_data.b.id\n}\nresource \"terraform_data\" \"b\" {\n  input = terraform_data.a.id\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Cycle: terraform_data.b, terraform_data.a\n\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "comma",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = [\"a\" \"b\"]\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Missing item separator\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input = [\"a\" \"b\"]\n\nExpected a comma to mark the beginning of the next item.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "bracket",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = [\"a\", \"b\"\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Missing item separator\n\n  on main.tf line 3, in resource \"terraform_data\" \"a\":\n   2:   input = [\"a\", \"b\"\n   3: }\n\nExpected a comma to mark the beginning of the next item.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "equals",
+  "code": "resource \"terraform_data\" \"a\" {\n  input \"x\"\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Invalid block definition\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input \"x\"\n   3: }\n\nA block definition must have block content delimited by \"{\" and \"}\", starting\non the same line as the block header.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "no expression",
+  "code": "resource \"terraform_data\" \"a\" {\n  input =\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Invalid expression\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input =\n   3: }\n\nExpected the start of an expression, but found an invalid expression token.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "extra brace",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = \"x\"\n}\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Argument or block definition required\n\n  on main.tf line 4:\n   4: }\n\nAn argument or block definition is required here.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "set twice",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = \"x\"\n  input = \"y\"\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Attribute redefined\n\n  on main.tf line 3, in resource \"terraform_data\" \"a\":\n   3:   input = \"y\"\n\nThe argument \"input\" was already set at main.tf:2,3-8. Each argument may be\nset only once.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "one line",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = \"x\" triggers_replace = 1\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Missing newline after argument\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input = \"x\" triggers_replace = 1\n\nAn argument definition must end with a newline.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "one line block",
+  "code": "resource \"terraform_data\" \"a\" { input = \"x\" triggers_replace = 1 }\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Invalid single-argument block definition\n\n  on main.tf line 1, in resource \"terraform_data\" \"a\":\n   1: resource \"terraform_data\" \"a\" { input = \"x\" triggers_replace = 1 }\n\nA single-line block definition must end with a closing brace immediately\nafter its single argument definition.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "single quotes",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = 'x'\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Invalid character\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input = 'x'\n\nSingle quotes are not valid. Use double quotes (\") to enclose strings.\n\nError: Invalid expression\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input = 'x'\n\nExpected the start of an expression, but found an invalid expression token.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "for_each list",
+  "code": "resource \"terraform_data\" \"a\" {\n  for_each = [\"x\", \"y\"]\n  input    = each.key\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Invalid for_each argument\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   for_each = [\"x\", \"y\"]\n\nThe given \"for_each\" argument value is unsuitable: the \"for_each\" argument\nmust be a map, or set of strings, and you have provided a value of type\ntuple.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "for_each index",
+  "code": "resource \"terraform_data\" \"a\" {\n  for_each = toset([\"x\", \"y\"])\n  input    = each.key\n}\noutput \"o\" { value = terraform_data.a.id }\noutput \"q\" { value = each.key }\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Missing resource instance key\n\n  on main.tf line 5, in output \"o\":\n   5: output \"o\" { value = terraform_data.a.id }\n\nBecause terraform_data.a has \"for_each\" set, its attributes must be accessed\non specific instances.\n\nFor example, to correlate with indices of a referring resource, use:\n    terraform_data.a[each.key]\n\nError: Reference to \"each\" in context without for_each\n\n  on main.tf line 6, in output \"q\":\n   6: output \"q\" { value = each.key }\n\nThe \"each\" object can be used only in \"module\" or \"resource\" blocks, and only\nwhen the \"for_each\" argument is set.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "count index",
+  "code": "resource \"terraform_data\" \"a\" {\n  count = 2\n  input = count.index\n}\noutput \"o\" { value = terraform_data.a.id }\noutput \"q\" { value = count.index }\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Missing resource instance key\n\n  on main.tf line 5, in output \"o\":\n   5: output \"o\" { value = terraform_data.a.id }\n\nBecause terraform_data.a has \"count\" set, its attributes must be accessed on\nspecific instances.\n\nFor example, to correlate with indices of a referring resource, use:\n    terraform_data.a[count.index]\n\nError: Reference to \"count\" in non-counted context\n\n  on main.tf line 6, in output \"q\":\n   6: output \"q\" { value = count.index }\n\nThe \"count\" object can only be used in \"module\", \"resource\", and \"data\"\nblocks, and only when the \"count\" argument is set.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "function",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = uper(\"x\")\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Call to unknown function\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input = uper(\"x\")\n\nThere is no function named \"uper\". Did you mean \"upper\"?\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "default type",
+  "code": "variable \"l\" {\n  type    = list(string)\n  default = \"x\"\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Invalid default value for variable\n\n  on main.tf line 3, in variable \"l\":\n   3:   default = \"x\"\n\nThis default value is not compatible with the variable's type constraint:\nlist of string required, but have string.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "file",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = file(\"nope.sh\")\n}\n",
+  "runs": [
+   {
+    "cmd": "validate",
+    "out": "\nError: Invalid function argument\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input = file(\"nope.sh\")\n    ├────────────────\n    │ while calling file(path)\n\nInvalid value for \"path\" parameter: no file exists at \"nope.sh\"; this\nfunction works only with files that are distributed as part of the\nconfiguration source code, so if this file will be created by a resource in\nthis configuration you must instead obtain this result from an attribute of\nthat resource.\n",
+    "code": 1
+   },
+   {
+    "cmd": "plan",
+    "out": "\nError: Invalid function argument\n\n  on main.tf line 2, in resource \"terraform_data\" \"a\":\n   2:   input = file(\"nope.sh\")\n    ├────────────────\n    │ while calling file(path)\n\nInvalid value for \"path\" parameter: no file exists at \"nope.sh\"; this\nfunction works only with files that are distributed as part of the\nconfiguration source code, so if this file will be created by a resource in\nthis configuration you must instead obtain this result from an attribute of\nthat resource.\n",
+    "code": 1
+   }
+  ]
+ },
+ {
+  "name": "heredoc",
+  "code": "resource \"terraform_data\" \"a\" {\n  input = <<-EOT\n    #!/bin/bash\n    echo hi\n  EOT\n}\n",
+  "runs": [
+   {
+    "cmd": "plan",
+    "out": "\nTerraform used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  + create\n\nTerraform will perform the following actions:\n\n  # terraform_data.a will be created\n  + resource \"terraform_data\" \"a\" {\n      + id     = (known after apply)\n      + input  = <<-EOT\n            #!/bin/bash\n            echo hi\n        EOT\n      + output = (known after apply)\n    }\n\nPlan: 1 to add, 0 to change, 0 to destroy.\n\n─────────────────────────────────────────────────────────────────────────────\n\nNote: You didn't use the -out option to save this plan, so Terraform can't\nguarantee to take exactly these actions if you run \"terraform apply\" now.\n",
+    "code": 0
+   }
+  ]
+ }
+]

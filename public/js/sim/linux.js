@@ -258,7 +258,7 @@ export const linux = {
   id: ({ w }) => (w.user === 'root' ? 'uid=0(root) gid=0(root) groups=0(root)' : `uid=1000(${w.user}) gid=1000(${w.user}) groups=1000(${w.user}),27(sudo)`),
   hostname: ({ w }) => w.host,
   uname: ({ w, args }) => (args.includes('-a') ? `Linux ${w.host} 6.8.0-sim x86_64 GNU/Linux` : 'Linux'),
-  date: ({ w }) => w.now().toUTCString(),
+  date: ({ w }) => { const [day, d, mon, y, time] = w.now().toUTCString().replace(',', '').split(' '); return `${day} ${mon} ${String(Number(d)).padStart(2)} ${time} UTC ${y}`; },
   sleep: ({ w, args }) => { w.tick += Math.min(100, Math.ceil(Number(args[0]) / 20) || 0); return ''; },
   uptime: ({ w }) => { const c = allProcs(w).reduce((a, p) => a + p.cpu, 0) / 100; return ` ${w.now().toISOString().slice(11, 19)} up 41 days,  2 users,  load average: ${(c * 1.1).toFixed(2)}, ${c.toFixed(2)}, ${(c * 0.8).toFixed(2)}`; },
   cd: ({ w, args }) => {
@@ -592,7 +592,7 @@ System     ps top kill pkill df du free ss lsof systemctl journalctl sudo env ex
 Git        git init, add, commit, log, diff, branch, switch, merge, rebase, stash, reset, revert, push...
 Docker     docker build, run, ps, logs, exec, images, inspect, network, volume, compose...
 Kubernetes kubectl get, describe, logs, apply, scale, rollout, set, expose, exec, edit...
-AWS        aws iam, s3, s3api, ec2, elbv2, autoscaling, lambda, logs, rds, sts. Lists are printed as tables
+AWS        aws iam, s3, s3api, ec2, elbv2, autoscaling, cloudwatch, lambda, logs, rds, sts, with --query, --filters and --output
 Terraform  terraform init, plan, apply, state, import, output, destroy
 CI/CD      gh run list, gh run view --log-failed, gh secret set. Pushing a branch starts workflows
 Monitoring promtool query instant, promtool check rules, amtool alert

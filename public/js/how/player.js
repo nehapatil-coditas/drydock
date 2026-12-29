@@ -1,12 +1,13 @@
 // Shows a scene: places, lines between them, things that travel, and an explanation for each step.
-import { placesOf, frames } from './scenes.js';
+import { placesOf, linksOf, frames } from './scenes.js';
 import { drawing, HOLDS } from './art.js';
 import { esc } from '../viz.js';
 import { play, calm } from '../sound.js';
 
 const readingTime = (s) => 1600 + s.length * 38;
 
-export function scenePage(app, scene, { links }) {
+// links: where to go next. crumb: the list this page belongs to. extra: what stands below the picture. onPlace: called with the ID of a place that was clicked.
+export function scenePage(app, scene, { links, crumb = ['#/how', 'Simulations'], extra = '', onPlace = null }) {
   const $ = (s) => app.querySelector(s);
   const choice = Object.fromEntries(scene.choices.map((c) => [c.id, c.options[0][0]]));
   let list = frames(scene, choice);
@@ -15,13 +16,13 @@ export function scenePage(app, scene, { links }) {
   let moving = [];
   let guess = null;
   document.title = `${scene.title} - DevOps by Doing`;
-  app.innerHTML = `<div class="wrap how t-${scene.track}"><p class="crumb"><a href="#/how">Simulations</a></p><h1>${esc(scene.title)}</h1><p class="goal">${esc(scene.goal)}</p>
+  app.innerHTML = `<div class="wrap how t-${scene.track}"><p class="crumb"><a href="${crumb[0]}">${crumb[1]}</a></p><h1>${esc(scene.title)}</h1><p class="goal">${esc(scene.goal)}</p>
     <div class="choices">${scene.choices.map((c) => `<fieldset class="choice"><legend>${esc(c.label)}</legend><div>${c.options.map(([v, t]) => `<button type="button" data-c="${c.id}" data-v="${v}" data-testid="how-${c.id}-${v}">${esc(t)}</button>`).join('')}</div></fieldset>`).join('')}</div>
     <div class="stage" id="stage" role="group" aria-label="Picture of the system"></div>
     <section class="tell"><div id="ask"><p class="say">${esc(scene.guess.q)}</p><p class="actions">${scene.guess.a.map(([t], i) => `<button class="btn ghost" data-guess="${i}" data-testid="how-guess-${i}">${esc(t)}</button>`).join('')}<button class="link" data-guess="" data-testid="how-watch-button">Just watch</button></p></div>
       <div id="story"><p class="count" id="count"></p><p class="say" id="say" aria-live="polite"></p><p class="verdict" id="verdict" role="status"></p><p class="run" id="cmd"></p>
       <p class="actions"><button class="btn" id="play" data-testid="how-play-button">Play</button><button class="btn ghost" id="back" data-testid="how-back-button">Back</button><button class="btn ghost" id="next" data-testid="how-next-button">Next step</button></p></div></section>
-    <section class="after"><h2>Go further</h2><p class="actions">${links}</p></section></div>`;
+    ${extra}<section class="after"><h2>Go further</h2><p class="actions">${links}</p></section></div>`;
   const stage = $('#stage');
 
   function draw() {
@@ -39,7 +40,7 @@ export function scenePage(app, scene, { links }) {
   function lines() {
     const svg = stage.querySelector('svg');
     svg.setAttribute('viewBox', `0 0 ${stage.clientWidth} ${stage.clientHeight}`);
-    svg.innerHTML = scene.links.map(([a, b]) => { const [x1, y1] = middle(a); const [x2, y2] = middle(b); return `<path d="M${x1} ${y1}L${x2} ${y2}"/>`; }).join('');
+    svg.innerHTML = linksOf(scene, choice).map(([a, b]) => { const [x1, y1] = middle(a); const [x2, y2] = middle(b); return `<path d="M${x1} ${y1}L${x2} ${y2}"/>`; }).join('');
   }
 
   async function travel(trips) {
@@ -128,6 +129,8 @@ export function scenePage(app, scene, { links }) {
   const mark = () => app.querySelectorAll('[data-c]').forEach((b) => b.setAttribute('aria-pressed', String(choice[b.dataset.c] === b.dataset.v)));
 
   $('.choices').onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; choice[b.dataset.c] = b.dataset.v; mark(); reset(); };
+  stage.classList.toggle('open', Boolean(onPlace));
+  if (onPlace) stage.onclick = (e) => { const p = e.target.closest('.place'); if (p) onPlace(p.dataset.id); };
   $('#ask').onclick = (e) => { const b = e.target.closest('[data-guess]'); if (!b) return; guess = b.dataset.guess === '' ? null : Number(b.dataset.guess); auto(); $('#play').focus({ preventScroll: true }); };
   $('#play').onclick = () => { if (timer) { stop(); show(at); } else { if (at === list.length - 1) at = -1; auto(); } };
   $('#next').onclick = () => { stop(); if (at < list.length - 1) show(at + 1, true); };
