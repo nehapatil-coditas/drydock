@@ -7,7 +7,10 @@ import { Terminal } from './terminal.js';
 import { REFERENCE } from './reference.js';
 import { LESSONS, PATH, START, lessonFor } from './learn/index.js';
 import { WORDS } from './learn/words.js';
-import { lessonPage, rich } from './lesson.js';
+import { SCENES, sceneFor, sceneOf } from './how/scenes.js';
+import { drawing } from './how/art.js';
+import { scenePage } from './how/player.js';
+import { lessonPage, kitList, rich } from './lesson.js';
 
 const app = document.getElementById('app');
 const $ = (s, el = app) => el.querySelector(s);
@@ -42,6 +45,32 @@ function row(l) {
   return `<li><div><b>${esc(lesson.title)}</b><span>${l.level}, ${lesson.minutes} + ${l.minutes} min. Lab: ${esc(l.title)}</span></div>${learnLink(lesson)}<a href="#/lab/${l.id}" data-testid="lab-link-${l.id}" class="${done ? 'done' : ''}" aria-label="Practise: ${esc(l.title)}${done ? ', done' : ''}">${!done && store.session(l.id).length ? 'Continue' : 'Practise'}</a></li>`;
 }
 
+// What the visitor chose on the home page. It lasts until the page is reloaded.
+let level = '';
+let allIncidents = false;
+const folds = new Map();
+const LEVELS = [['', 'All levels'], ['beginner', 'Beginner'], ['intermediate', 'Intermediate'], ['advanced', 'Advanced']];
+
+// Folded topics. Only the one with the next step is open, or everything that matches the chosen level.
+function topics(next) {
+  const fits = (l) => !level || l.level === level;
+  const fold = (id, name, blurb, tally, here, body) => `<details class="topic t-${id}" data-topic="${id}" ${folds.get(id) ?? (level ? true : here) ? 'open' : ''}><summary data-testid="topic-${id}"><h3>${esc(name)}</h3><span>${esc(blurb)}</span><em>${tally}</em></summary>${body}</details>`;
+  const basics = level && level !== 'beginner' ? '' : fold('start', 'Start here', 'What DevOps is, your first commands, and how to work an incident', `${START.filter((l) => store.learned(l.id)).length} of ${START.length}`, START.some((l) => l.id === next.id),
+    `<ul class="labs">${START.map((l) => `<li><div><b>${esc(l.title)}</b><span>${rich(l.goal)}</span></div>${learnLink(l)}</li>`).join('')}</ul>`);
+  const tracks = TRACKS.map((t) => {
+    const labs = t.labs.filter(fits);
+    if (!labs.length) return '';
+    const watch = SCENES.filter((x) => x.track === t.id).map((x) => `<a href="#/how/${x.id}" data-testid="topic-how-${x.id}">${esc(x.title)}</a>`).join('');
+    return fold(t.id, t.name, t.blurb, `${count(labs)} of ${labs.length}`, t.labs.some((l) => l.id === next.id), `<p class="see"><b>Watch how it works:</b> ${watch}</p><ul class="labs">${labs.map(row).join('')}</ul>`);
+  }).join('');
+  const found = incidents.filter(fits);
+  const shown = level || allIncidents ? found : [...found.filter((i) => !store.isDone(i.id)), ...found.filter((i) => store.isDone(i.id))].slice(0, 3);
+  const card = (i) => { const m = /^(SEV-\d)\. (.*?[.?])(\s|$)/.exec(i.pager); return `<li><a href="#/lab/${i.id}" data-testid="lab-link-${i.id}" class="${store.isDone(i.id) ? 'done' : ''}"><span>${m[1]}, ${esc(i.topic)}, ${i.level}</span><b>${esc(i.title)}</b><p>${fmt(m[2])}</p><i>${store.isDone(i.id) ? 'Resolved' : 'Take the page'}</i></a></li>`; };
+  return `<section class="wrap topics"><header><h2>Topics</h2><div class="levels" role="group" aria-label="Show">${LEVELS.map(([v, t]) => `<button data-level="${v}" aria-pressed="${v === level}" data-testid="level-${v || 'all'}">${t}</button>`).join('')}</div></header>${basics}${tracks}</section>
+    <section class="night" id="incidents"><div class="wrap"><header><h2>Incidents</h2><p>Something is down. You get the page, the terminal and no instructions. Any fix that works counts. First time? <a href="#/learn/start-incident">Learn how to work an incident</a>.</p></header>
+      ${shown.length ? `<ul class="incs">${shown.map(card).join('')}</ul>` : '<p>There are no incidents at this level.</p>'}${shown.length < found.length ? `<p class="actions"><button class="btn" id="all-incidents" data-testid="home-all-incidents-button">Show all ${found.length} incidents</button></p>` : ''}</div></section>`;
+}
+
 function home() {
   const done = count(ALL);
   const next = nextStep();
@@ -50,20 +79,44 @@ function home() {
   document.title = 'Drydock: hands-on DevOps practice';
   app.innerHTML = `<section class="hero"><div class="wrap">
       <div class="lead"><h1>Learn DevOps with your hands on the keyboard</h1>
-      <p>Read a short lesson, run its examples, then practise in a lab. Already experienced? Go straight to a broken cluster and fix it.</p>
+      <p>Watch how things work, read a short lesson, then practise in a lab. Already experienced? Go straight to a broken cluster and fix it.</p>
       <p class="actions">${next.id ? `<a class="btn" href="${next.href}" data-testid="home-start-link">${begun ? esc(next.label) : 'Start learning from zero'}</a>` : ''}<a class="btn ghost" href="#incidents" data-jump="incidents" data-testid="home-incidents-link">Try an incident</a></p></div>
       ${drawShip(GROUPS, (id) => store.isDone(id), loading)}
       <p class="under">Every container is a lab. The dock fills as you finish them: <b>${done} of ${ALL.length}</b> done.</p>
     </div></section>
-    <section class="wrap start"><h2>${begun ? 'The basics' : 'New to all this? Start here'}</h2><ol>${START.map((l) => `<li><div><b>${esc(l.title)}</b><span>${rich(l.goal)}</span></div>${learnLink(l)}</li>`).join('')}</ol></section>
-    <section class="wrap tracks">${TRACKS.map((t) => `<article class="t-${t.id}"><header><h2>${esc(t.name)}</h2><p>${esc(t.blurb)}</p><em>${count(t.labs)}/${t.labs.length}</em></header><ul class="labs">${t.labs.map(row).join('')}</ul></article>`).join('')}</section>
-    <section class="night" id="incidents"><div class="wrap"><header><h2>Incidents</h2><p>Something is down. You get the page, the terminal and no instructions. Any fix that works counts. First time? <a href="#/learn/start-incident">Learn how to work an incident</a>.</p></header>
-      <ul class="incs">${incidents.map((i) => { const m = /^(SEV-\d)\. (.*?[.?])(\s|$)/.exec(i.pager); return `<li><a href="#/lab/${i.id}" data-testid="lab-link-${i.id}" class="${store.isDone(i.id) ? 'done' : ''}"><span>${m[1]}, ${esc(i.topic)}, ${i.level}</span><b>${esc(i.title)}</b><p>${fmt(m[2])}</p><i>${store.isDone(i.id) ? 'Resolved' : 'Take the page'}</i></a></li>`; }).join('')}</ul></div></section>
-    <section class="wrap more"><a href="#/lab/sandbox" data-testid="home-sandbox-link"><h3>Open sandbox</h3><p>Every tool in one world, with no goals. Break whatever you like.</p></a>
-      <a href="real.html" data-testid="home-real-link"><h3>Real Mode</h3><p>A real Linux shell in an isolated container. Needs Docker and the local version of this site.</p></a>
+    <div id="topics"></div>
+    <section class="wrap more"><a href="#/how" data-testid="home-how-link"><h3>Simulations</h3><p>Choose what goes wrong, guess how it ends, and watch what happens.</p></a>
+      <a href="#/lab/sandbox" data-testid="home-sandbox-link"><h3>Open sandbox</h3><p>Every tool in one world, with no goals. Break whatever you like.</p></a>
       <a href="#/reference" data-testid="home-reference-link"><h3>Reference</h3><p>What the words mean, and the commands worth remembering.</p></a></section>`;
   cleanup = runShip($('.ship'), $('.under'), loading);
   $('[data-jump]').onclick = (e) => { e.preventDefault(); document.getElementById('incidents').scrollIntoView(); };
+  const box = $('#topics');
+  box.innerHTML = topics(next);
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-level], #all-incidents');
+    if (!b) return;
+    if (b.id) allIncidents = true; else { level = b.dataset.level; folds.clear(); allIncidents = false; }
+    box.innerHTML = topics(next);
+    // The buttons were drawn again, so give the focus back.
+    if (b.id) box.querySelectorAll('.incs a')[3]?.focus(); else box.querySelector(`[data-level="${level}"]`).focus();
+  });
+  box.addEventListener('click', (e) => { const d = e.target.closest('summary')?.parentElement; if (d) folds.set(d.dataset.topic, !d.open); });
+}
+
+// ---- simulations --------------------------------------------------------------------------------
+
+const sceneList = () => `<ul class="scenes">${SCENES.map((s) => `<li class="t-${s.track}"><a href="#/how/${s.id}" data-testid="how-link-${s.id}"><i class="place is-ok">${drawing(s.cover, ['ok', ''], {})}</i><div><b>${esc(s.title)}</b><span>${esc(s.goal)}</span></div></a></li>`).join('')}</ul>`;
+
+function scenes() {
+  document.title = 'Simulations - Drydock';
+  app.innerHTML = `<section class="wrap page wider"><h1>See how it works</h1><p>Choose what happens, guess how it ends, and watch it step by step.</p>${sceneList()}</section>`;
+}
+
+function scene(id) {
+  const s = sceneFor(id);
+  const other = SCENES[(SCENES.indexOf(s) + 1) % SCENES.length];
+  const links = `<a class="btn" href="#/learn/${s.lessons[0]}" data-testid="how-lesson-link">Learn: ${esc(lessonFor(s.lessons[0]).title)}</a><a class="btn ghost" href="#/lab/${s.lessons[0]}">Practise: ${esc(byId(s.lessons[0]).title)}</a><a class="btn ghost" href="#/how/${other.id}">Next simulation: ${esc(other.title)}</a>`;
+  return scenePage(app, s, { links });
 }
 
 // ---- lab workspace ----------------------------------------------------------------------------
@@ -90,12 +143,14 @@ function labPage(id) {
   document.title = `${lab.title} - Drydock`;
 
   app.innerHTML = `<div class="work ${isInc ? 'inc' : ''}">
-    <aside class="brief" tabindex="0" aria-label="Instructions"><p class="crumb"><a href="#/">Learn</a> / ${isInc ? `Incident, ${esc(lab.topic)}` : lab.track === 'sandbox' ? 'Sandbox' : esc(TRACKS.find((t) => t.id === lab.track).name)}</p><h1>${esc(lab.title)}</h1>${teach ? `<p class="teach">${store.learned(teach.id) ? 'Need a reminder?' : 'New to this?'} <a href="#/learn/${teach.id}" data-testid="lab-lesson-link">Read the lesson: ${esc(teach.title)}</a></p>` : ''}<div id="guide"></div></aside>
+    <aside class="brief" tabindex="0" aria-label="Instructions"><p class="crumb"><a href="#/">Learn</a> / ${isInc ? `Incident, ${esc(lab.topic)}` : lab.track === 'sandbox' ? 'Sandbox' : esc(TRACKS.find((t) => t.id === lab.track).name)}</p><h1>${esc(lab.title)}</h1>${teach ? `<p class="teach">${store.learned(teach.id) ? 'Need a reminder?' : 'New to this?'} <a href="#/learn/${teach.id}" data-testid="lab-lesson-link">Read the lesson: ${esc(teach.title)}</a></p>` : ''}<div id="guide"></div>${!isInc && !isBox ? `<details class="kitbox" ${matchMedia('(min-width: 900px)').matches ? 'open' : ''}><summary data-testid="lab-kit-toggle">Commands you need</summary><p class="quiet">Click one to put it in the terminal. Then replace the words in CAPITALS.</p>${kitList(id, true)}</details>` : ''}</aside>
     <section class="desk"><div class="panel"><div class="tabs" role="tablist">${viewsFor(lab).map((v) => `<button role="tab" data-view="${v}" data-testid="view-tab-${v}">${viewName(v)}</button>`).join('')}<button role="tab" data-view="editor" data-testid="view-tab-editor">Files and editor</button></div><div class="view" id="view" tabindex="0" role="tabpanel"></div></div>
       <div class="term" id="term"><div class="bar2"><span>Simulated terminal</span><button id="undo" data-testid="terminal-undo-button">Undo last command</button><button id="reset" data-testid="terminal-reset-button">Reset</button></div>
         <p class="task" aria-hidden="true"></p><div class="t-scroll"><div class="t-out" role="log" aria-live="polite"></div><label class="t-in"><span class="t-prompt"></span><textarea rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Terminal input. Press Escape to leave." enterkeyhint="go" data-testid="terminal-input"></textarea></label></div><div class="keys" role="group" aria-label="Extra keys">${[['Tab', 'Tab'], ['ArrowUp', 'Up'], ['ArrowDown', 'Down'], ...['|', '/', '-', '~', '$', '"', "'", '>', '*'].map((k) => [k, k])].map(([k, t]) => `<button data-key="${esc(k)}">${esc(t)}</button>`).join('')}<button class="go" data-key="Enter" data-testid="terminal-run-button">Run</button></div></div></section></div>`;
 
   const term = new Terminal($('#term'), (line) => run(line));
+
+  $('.brief').addEventListener('click', (e) => { const b = e.target.closest('[data-kit]'); if (b) { term.offer(b.dataset.kit); play('click'); } });
 
   // Rebuilds the world by replaying actions, which is how resume and undo work.
   function rebuild(list, quiet) {
@@ -306,7 +361,8 @@ function route() {
   cleanup = null;
   const [, page, id] = location.hash.split('/');
   if (page === 'lab') labPage(id);
-  else if (page === 'learn' && lessonFor(id)) cleanup = lessonPage(app, id, { store, next: nextStep });
+  else if (page === 'learn' && lessonFor(id)) cleanup = lessonPage(app, id, { store, next: nextStep, scene: sceneOf(id) });
+  else if (page === 'how') { if (sceneFor(id)) cleanup = scene(id); else scenes(); }
   else if (page === 'reference') reference();
   else if (page === 'progress') progress();
   else home();

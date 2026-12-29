@@ -473,7 +473,7 @@ const sub = {
   },
   rebase({ w, root, r, args }) {
     const { f, _ } = getopt(args, 'onto');
-    if (f.i) fail('Interactive rebase needs a full editor. Use Real Mode for git rebase -i, or git reset --soft to squash here.');
+    if (f.i) fail('Interactive rebase needs a full editor. Use git reset --soft to squash commits here.');
     if (f.abort) { const s = r.state?.kind === 'rebase' ? r.state : fail('fatal: No rebase in progress?', 128); checkoutTree(w, root, r, workTree(w, root), treeOf(r, s.orig)); r.HEAD = { ref: s.branch }; r.state = null; syncDotGit(w, root); return ''; }
     if (f.continue) {
       const s = r.state?.kind === 'rebase' ? r.state : fail('fatal: No rebase in progress?', 128);
@@ -484,6 +484,7 @@ const sub = {
     requireClean(w, root, r, 'rebase');
     if (!r.HEAD.ref) fail('fatal: checkout a branch first', 128);
     const onto = resolveRev(r, _[0] ?? `origin/${r.HEAD.ref}`);
+    if (ancestors(r.objects, headId(r)).has(onto)) return `Current branch ${r.HEAD.ref} is up to date.`;
     const tip = headId(r);
     const up = ancestors(r.objects, onto);
     if (up.has(tip)) { checkoutTree(w, root, r, treeOf(r, tip), treeOf(r, onto)); move(w, root, r, onto, 'rebase: fast-forward'); return `Successfully rebased and updated refs/heads/${r.HEAD.ref}.`; }

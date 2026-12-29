@@ -193,7 +193,7 @@ function awk(ctx) {
   const { f, _ } = getopt(ctx.args, 'F');
   const prog = _.shift() ?? '';
   const m = /^\s*(?:\/(.+)\/|\$(\d+)\s*(==|!=|>=|<=|>|<|~)\s*"?([^"{]*?)"?)?\s*(?:\{\s*print\s*(.*?)\s*\})?\s*$/.exec(prog);
-  if (!m) fail("only '/pattern/ {print $1, $2}' style programs are modelled. Use Real Mode for full awk.");
+  if (!m) fail("only '/pattern/ {print $1, $2}' style programs are modelled here.");
   const rows = lines(input(ctx, _));
   return rows.map((l, i) => {
     const F = f.F ? l.split(f.F) : l.trim().split(/\s+/);
@@ -540,12 +540,13 @@ System     ps top kill pkill df du free ss lsof systemctl journalctl sudo env ex
 Git        git init, add, commit, log, diff, branch, switch, merge, rebase, stash, reset, revert, push...
 Docker     docker build, run, ps, logs, exec, images, inspect, network, volume, compose...
 Kubernetes kubectl get, describe, logs, apply, scale, rollout, set, expose, exec, edit...
-Terraform  terraform init, plan, apply, state, import, output, destroy. aws ec2 and s3 for a look at the cloud
+AWS        aws iam, s3, s3api, ec2, elbv2, autoscaling, lambda, logs, rds, sts. Lists are printed as tables
+Terraform  terraform init, plan, apply, state, import, output, destroy
 CI/CD      gh run list, gh run view --log-failed, gh secret set. Pushing a branch starts workflows
 Monitoring promtool query instant, promtool check rules, amtool alert
 
 Pipes, redirects, &&, ||, $VARS, $(...), globs and heredocs work. Open files with: edit <file>
-Tab completes, Up recalls. Loops and full bash scripting are available in Real Mode.`;
+Tab completes, Up recalls. Loops are not modelled.`;
 
 const HELP_DETAIL = {
   chmod: 'chmod MODE FILE\n  Octal: 640 = owner read+write, group read, others nothing.\n  Symbolic: u+x adds execute for the owner, go-w removes write from group and others.',

@@ -5,7 +5,7 @@ import { play, calm } from './sound.js';
 
 const W = 1200;
 const H = 560;
-const CW = 62;
+const CW = 54;
 const CH = 30;
 const DECK = 350;
 const REST = { x: 1050, y: 112 };
@@ -17,17 +17,17 @@ export function drawShip(groups, isDone, loading = []) {
   const all = groups.flatMap((g) => g.labs);
   const done = all.filter((l) => isDone(l.id)).length;
   const before = (done - loading.length) / all.length;
-  let x = 214;
+  let x = 172;
   const boxes = groups.map((g) => {
-    const cols = Math.ceil(g.labs.length / 6);
+    const cols = Math.ceil(g.labs.length / 7);
     const at = x;
-    x += cols * (CW + 3) + 14;
+    x += cols * (CW + 3) + 12;
     const rows = Math.ceil(g.labs.length / cols);
     const top = DECK - rows * (CH + 2) - 10;
     return `<g class="cargo t-${g.id}">${g.labs.map((l, i) => {
       const bx = at + (i % cols) * (CW + 3);
       const by = DECK - (Math.floor(i / cols) + 1) * (CH + 2);
-      const ribs = Array.from({ length: 6 }, (_, k) => `M${bx + 9 + k * 9} ${by + 5}v${CH - 10}`).join('');
+      const ribs = Array.from({ length: 6 }, (_, k) => `M${bx + 7 + k * 8} ${by + 5}v${CH - 10}`).join('');
       const fin = isDone(l.id);
       return `<a href="#/lab/${l.id}" class="${fin ? 'done' : ''}" data-id="${l.id}" data-x="${bx}" data-y="${by}" data-top="${top}" data-info="${esc(`${g.name}: ${l.title}. ${l.level}, ${l.minutes} min${fin ? ', done' : ''}`)}" aria-label="${esc(l.title)}${fin ? ', done' : ''}"><rect x="${bx}" y="${by}" width="${CW}" height="${CH}"/><path d="${ribs}"/></a>`;
     }).join('')}<text x="${at + (cols * (CW + 3) - 3) / 2}" y="${top}">${esc(g.name)}</text></g>`;

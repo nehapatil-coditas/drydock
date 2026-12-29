@@ -1,5 +1,6 @@
 // A lesson: short text, examples that run in the simulator, a live diagram and a few questions.
 import { lessonFor, lessonWorld, trackOf } from './learn/index.js';
+import { KIT } from './learn/kit.js';
 import { drawView, sendTraffic, viewName, esc } from './viz.js';
 import { play } from './sound.js';
 
@@ -8,7 +9,10 @@ const where = (w) => (w.cwd === w.env.HOME ? '~' : w.cwd.replace(`${w.env.HOME}/
 
 const example = (n, cmd) => `<div class="try" data-n="${n}"><form><span class="t-prompt">$</span><textarea rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" enterkeyhint="go" aria-label="${n === 'free' ? 'Try any command' : 'Example command. You can change it.'}" data-testid="lesson-command-${n}">${esc(cmd)}</textarea><button data-testid="lesson-run-${n}">Run</button></form><div class="t-out" aria-live="polite"></div></div>`;
 
-export function lessonPage(app, id, { store, next }) {
+// The commands of a lab with a short explanation. In a lab they are buttons that fill the prompt.
+export const kitList = (id, buttons) => `<ul class="kit">${(KIT[id] ?? []).map(([c, d], i) => `<li>${buttons ? `<button data-kit="${esc(c)}" data-testid="kit-${i}">${esc(c)}</button>` : `<code>${esc(c)}</code>`}<span>${rich(d)}</span></li>`).join('')}</ul>`;
+
+export function lessonPage(app, id, { store, next, scene }) {
   const l = lessonFor(id);
   const track = trackOf(id);
   const $ = (s, el = app) => el.querySelector(s);
@@ -21,9 +25,10 @@ export function lessonPage(app, id, { store, next }) {
 
   document.title = `${l.title} - Drydock`;
   app.innerHTML = `<div class="wrap lesson t-${track?.id ?? 'start'} ${l.view ? '' : 'plain'}"><article>
-    <p class="crumb"><a href="#/">Learn</a> / ${esc(track?.name ?? 'Start here')}</p><h1>${esc(l.title)}</h1><p class="goal">${rich(l.goal)}</p>
+    <p class="crumb"><a href="#/">Learn</a> / ${esc(track?.name ?? 'Start here')}</p><h1>${esc(l.title)}</h1><p class="goal">${rich(l.goal)}</p>${scene ? `<p class="watch"><a href="#/how/${scene.id}" data-testid="lesson-scene-link">Watch it first: ${esc(scene.title)}</a></p>` : ''}
     ${l.view ? '<p class="quiet">Press Run on each example. You can also change the command first.</p>' : ''}
     ${l.parts.map(part).join('')}
+    ${KIT[id] ? `<section id="kit"><h2>Commands for the lab</h2><p>You do not have to memorise them. The same list stands next to the terminal in the lab. Replace the words in CAPITALS with your own.</p>${kitList(id)}</section>` : ''}
     <section><h2>A common mistake</h2><p>${rich(l.slip)}</p></section>
     <section id="quiz"><h2>Check yourself</h2>${l.quiz.map((q, i) => `<fieldset data-q="${i}"><legend>${rich(q.q)}</legend>${q.a.map((a, j) => `<button type="button" data-a="${j}" aria-pressed="false" data-testid="lesson-answer-${i}-${j}">${rich(a)}</button>`).join('')}<p class="why" role="status"></p></fieldset>`).join('')}</section>
     <section class="onward" id="onward"></section></article>
@@ -33,7 +38,7 @@ export function lessonPage(app, id, { store, next }) {
     const done = store.learned(id);
     const nx = next({ kind: 'learn', id });
     $('#onward').innerHTML = `<h2>${done ? 'Lesson learned' : nx.kind === 'lab' ? 'Now practise it' : 'What comes next'}</h2>
-      <p>${nx.kind === 'lab' ? 'The lab gives you a task and a terminal. You work out the commands yourself, and there are hints if you get stuck.' : 'Keep going while it is fresh.'}${done ? '' : ' Answer the questions above to mark this lesson as learned.'}</p>
+      <p>${nx.kind === 'lab' ? 'The lab gives you a task and a terminal. The commands you need are listed next to it, and there are hints if you get stuck.' : 'Keep going while it is fresh.'}${done ? '' : ' Answer the questions above to mark this lesson as learned.'}</p>
       <p class="actions"><a class="btn" href="${nx.href}" data-testid="lesson-next-link">${esc(nx.label)}</a></p>`;
   }
   onward();

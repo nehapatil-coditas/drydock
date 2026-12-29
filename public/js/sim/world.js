@@ -9,8 +9,9 @@ import { k8s, k8sHttp, reconcile } from './k8s.js';
 import { terraform } from './terraform.js';
 import { ci, onPush } from './ci.js';
 import { prom } from './prom.js';
+import { aws, awsHttp, cloudTick } from './aws.js';
 
-Object.assign(COMMANDS, linux, git, docker, k8s, terraform, ci, prom);
+Object.assign(COMMANDS, linux, git, docker, k8s, terraform, ci, prom, aws);
 const MAX_DEPTH = 12;
 const MAX_OUT = 200_000;
 
@@ -52,6 +53,7 @@ export class World {
     this.fs.user = this.user;
     for (const s of Object.values(this.services)) if (s.state === 'active') s.bound = configPort(this, s);
     if (this.k8s) reconcile(this);
+    cloudTick(this);
   }
 
   used() {
@@ -97,6 +99,7 @@ export class World {
     else res = this.runScript(line);
     this.lastCode = res.code;
     if (this.k8s) reconcile(this);
+    cloudTick(this);
     this.seen.push((res.out + '\n' + res.err).slice(0, 20000));
     if (this.seen.length > 150) this.seen.shift();
     return res;
@@ -114,8 +117,8 @@ export class World {
     let code = this.lastCode;
     const strict = this.strict;
     try {
-      if (/^\s*(for|while|until|if|case)\s/.test(src)) throw new ShellError('loops and conditionals are not modelled here. Use Real Mode for full bash.');
-      if (src.includes('$((')) throw new ShellError('arithmetic expansion is not modelled here. Use Real Mode for full bash.');
+      if (/^\s*(for|while|until|if|case)\s/.test(src)) throw new ShellError('loops and conditionals are not modelled here. Type the commands one by one.');
+      if (src.includes('$((')) throw new ShellError('arithmetic expansion is not modelled here.');
       for (const item of parse(src)) {
         if (item.op === '&&' && code !== 0) continue;
         if (item.op === '||' && code === 0) continue;
@@ -216,7 +219,7 @@ export class World {
   runShellFile(p, args) {
     const src = this.fs.read(p);
     if (/^\s*(for|while|if|case|function)\b/m.test(src)) {
-      return { out: '', err: `${p}: loops and conditionals are not modelled here. Use Real Mode for full bash.\n`, code: 2 };
+      return { out: '', err: `${p}: loops and conditionals are not modelled here.\n`, code: 2 };
     }
     const saved = { ...this.env };
     const strict = this.strict;
@@ -247,6 +250,8 @@ export class World {
       if (svc) return serviceResponse(this, svc, req);
       return { err: `Failed to connect to ${req.host} port ${req.port}: Connection refused`, exit: 7 };
     }
+    const cloud = awsHttp(this, req);
+    if (cloud) return cloud;
     const ext = this.sites?.[req.host];
     if (ext) return { code: 200, body: ext };
     if (local) return { err: `Failed to connect to ${req.host} port ${req.port}: Connection refused`, exit: 7 };

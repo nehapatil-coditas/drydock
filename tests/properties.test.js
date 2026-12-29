@@ -1,4 +1,5 @@
 // Property-based tests. fast-check prints the seed and the shrunk counterexample when a property fails.
+import { AWS_WORDS } from '../public/js/sim/aws.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fc from 'fast-check';
@@ -59,6 +60,30 @@ test('every subcommand answers sensibly when its arguments are missing', () => {
     'docker compose': 'up down ps logs exec build restart config', systemctl: 'start stop restart status enable disable reload',
     git: 'clone stash', gh: 'run pr secret', terraform: 'init plan apply state import force-unlock', promtool: 'check query test',
   })) for (const s of subs.split(' ')) for (const x of ['', ' x', ' x y', ' /', ' x /', ' x y /', ' --all']) { const r = w.exec(`${tool} ${s}${x}`); assert.doesNotMatch(r.out + r.err, /\bundefined\b|\[object|NaN/, `${tool} ${s}${x}`); w.pending = null; w.nest = null; }
+});
+test('invariant: no AWS command line crashes the simulator', () => {
+  const w = new World();
+  const commands = Object.entries(AWS_WORDS).flatMap(([s, l]) => l.map((c) => `${s} ${c}`));
+  const word = fc.constantFrom('--bucket', '--key', '--body', '--name', '--user-name', '--policy-document', '--policy-arn', '--group-id', '--cidr', '--port', '--protocol', '--instance-ids', '--function-name', '--payload', '--target-group-arn', '--profile', '--region', '--recursive', 'x', '', '-1', '0.0.0.0/0', '10.0.0.0/33', 's3://a/b', 's3://', '.', '{}', '[1]', '{"Statement":1}', 'null', 'file://x', 'tcp', '99999', '__proto__', 'constructor');
+  return fc.assert(fc.property(fc.constantFrom(...commands), fc.array(word, { maxLength: 7 }), (c, a) => {
+    const r = w.exec(`aws ${c} ${quote(a)}`);
+    assert.equal(typeof r.code, 'number');
+    assert.doesNotMatch(r.out + r.err, /\bundefined\b|\[object|NaN/, `${c} ${a}`);
+  }), { numRuns: 3000 });
+});
+test('every AWS command explains itself when its arguments are missing or wrong', () => {
+  const w = new World();
+  for (const [s, l] of Object.entries(AWS_WORDS)) for (const c of l) for (const x of ['', ' help', ' x', ' x y', ' --nope 1', ' --bucket nope --key k', ' --user-name nope', ' --instance-ids i-0']) { const r = w.exec(`aws ${s} ${c}${x}`); assert.doesNotMatch(r.out + r.err, /\bundefined\b|\[object|NaN|internal/i, `aws ${s} ${c}${x}`); }
+});
+test('idempotence: applying the same bucket policy twice changes nothing more', () => {
+  const statement = fc.record({ Effect: fc.constantFrom('Allow', 'Deny'), Principal: fc.constant('*'), Action: fc.constantFrom('s3:GetObject', 's3:*'), Resource: fc.constant('arn:aws:s3:::drydock-test-1/*') });
+  return fc.assert(fc.property(fc.array(statement, { minLength: 1, maxLength: 3 }), (Statement) => {
+    const w = new World();
+    w.exec('aws s3 mb s3://drydock-test-1');
+    w.exec('aws s3api put-public-access-block --bucket drydock-test-1 --public-access-block-configuration BlockPublicAcls=false,IgnorePublicAcls=false,BlockPublicPolicy=false,RestrictPublicBuckets=false');
+    const put = () => { const r = w.exec(`aws s3api put-bucket-policy --bucket drydock-test-1 --policy ${quote([JSON.stringify({ Version: '2012-10-17', Statement })])}`); assert.equal(r.code, 0, r.err); return JSON.stringify(w.cloud); };
+    assert.equal(put(), put());
+  }), { numRuns: 40 });
 });
 test('invariant: applying the hunks of a diff to the old text gives the new text', () => {
   return fc.assert(fc.property(fc.array(line, { maxLength: 12 }), fc.array(line, { maxLength: 12 }), (a, b) => { const out = [...a]; for (const h of hunks(a, b).reverse()) out.splice(h.s, h.e - h.s, ...h.lines); assert.deepEqual(out, b); }));
