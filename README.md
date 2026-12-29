@@ -39,7 +39,7 @@ It is not a full implementation of any tool. When something is real but missing 
 
 - A real option that the labs do not need is accepted, but may have no effect
 - `--help` lists the options, without the explanations of the real tool
-- AWS lists are printed as tables, and `--query` and `--filters` are not available. Lambda runs only simple functions.
+- AWS answers have the names and the nesting of the real tool, but leave out fields that this small account knows nothing about. A few real filters are not available, and say so. Lambda runs only simple functions.
 - Writing to a read-only container mount is ignored without an error.
 - Shell loops and arithmetic are not supported.
 

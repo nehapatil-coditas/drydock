@@ -4,6 +4,7 @@ import { KIT } from './learn/kit.js';
 import { drawView, sendTraffic, viewName, esc } from './viz.js';
 import { play } from './sound.js';
 import { pic } from './live.js';
+import { isWide } from './terminal.js';
 
 export const rich = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
 const where = (w) => (w.cwd === w.env.HOME ? '~' : w.cwd.replace(`${w.env.HOME}/`, '~/'));
@@ -91,7 +92,7 @@ export function lessonPage(app, id, { store, next, scene }) {
   const exec = (cmd) => { try { return w.exec(cmd); } catch (e) { console.error(e); return { out: '', err: 'The simulator hit an internal error.', code: 1 }; } };
   const fit = (t) => { t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; };
   // Output in columns keeps its shape and scrolls sideways. Other text wraps.
-  const line = (out, text, cls) => { if (!text) return; const d = document.createElement('div'); d.className = /\S {2,}\S/.test(text) ? `${cls} grid` : cls; d.textContent = text.replace(/\n$/, ''); out.append(d); };
+  const line = (out, text, cls) => { if (!text) return; const d = document.createElement('div'); d.className = /\S {2,}\S/.test(text) ? `${cls} grid` : isWide(text) ? `${cls} wide` : cls; d.textContent = text.replace(/\n$/, ''); out.append(d); };
 
   function run(box) {
     const input = $('textarea', box);

@@ -13,6 +13,9 @@ const SUBS = {
   systemctl: 'disable enable reload restart start status stop', gh: 'pr run secret',
 };
 
+// JSON and boxed tables lose their shape when their lines wrap. On a small screen they scroll sideways instead.
+export const isWide = (text) => /^([[{]\n|-{5,}\n\|)/.test(text);
+
 export class Terminal {
   constructor(root, onRun) {
     this.out = root.querySelector('.t-out');
@@ -110,7 +113,7 @@ export class Terminal {
   print(text, cls = '') {
     if (!text) return;
     const d = document.createElement('div');
-    d.className = cls;
+    d.className = isWide(text) ? `${cls} wide` : cls;
     d.textContent = text.replace(/\n$/, '');
     this.out.append(d);
     while (this.out.childElementCount > 600) this.out.firstChild.remove();

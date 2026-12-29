@@ -106,12 +106,15 @@ const aws = async () => {
   const data = process.env.AWS_DATA ?? 'C:/Program Files/Amazon/AWSCLIV2/awscli/botocore/data';
   const kebab = (s) => s.replace(/(.)([A-Z][a-z]+)/g, '$1-$2').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
   const ops = {};
-  for (const s of words('iam s3 ec2 elbv2 autoscaling lambda logs rds sts')) {
+  for (const s of words('iam s3 ec2 elbv2 autoscaling cloudwatch lambda logs rds sts')) {
     const v = readdirSync(join(data, s)).sort().pop();
     ops[s === 's3' ? 's3api' : s] = Object.keys(JSON.parse(readFileSync(join(data, s, v, 'service-2.json'), 'utf8')).operations).map((x) => kebab(x)).sort().join(' ');
   }
   ops.s3 = 'ls website cp mv rm sync mb rb presign';
-  return { all: [...new Set([...readdirSync(data).filter((x) => !x.includes('.')), 's3api', 'configure', 'login', 'configservice', 'deploy', 'history', 'opsworks-cm', 'cli-dev', 'ddb', 'help'])].sort().join(' '), ops };
+  // The names that --filters accepts, from the documentation of each operation.
+  const ec2 = JSON.parse(readFileSync(join(data, 'ec2', readdirSync(join(data, 'ec2')).sort().pop(), 'service-2.json'), 'utf8'));
+  const filters = Object.fromEntries(words('Instances SecurityGroups Vpcs Subnets InternetGateways RouteTables Images').map((x) => [kebab(`Describe${x}`), [...ec2.shapes[ec2.operations[`Describe${x}`].input.shape].members.Filters.documentation.matchAll(/<li>\s*<p>\s*<code>([\w.-]+)<\/code>/g)].map((m) => m[1]).join(' ')]));
+  return { all: [...new Set([...readdirSync(data).filter((x) => !x.includes('.')), 's3api', 'configure', 'login', 'configservice', 'deploy', 'history', 'opsworks-cm', 'cli-dev', 'ddb', 'help'])].sort().join(' '), ops, filters };
 };
 
 const parts = Object.fromEntries(await Promise.all(Object.entries({ docker, kubectl, git, terraform, gnu, aws }).map(async ([k, f]) => [k, await f()])));

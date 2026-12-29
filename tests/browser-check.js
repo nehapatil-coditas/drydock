@@ -35,6 +35,16 @@ const text = (p, s) => p.$eval(s, (e) => e.textContent);
 const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 const go = async (p, hash) => { await p.goto(U + hash, { waitUntil: 'load' }); await p.evaluate(() => document.fonts.ready); await p.waitForSelector('#app h1', { timeout: 5000 }); };
 
+async function awsAnswers() {
+  const p = await open(390, 800);
+  await go(p, '#/lab/aws-ec2');
+  for (const c of ['aws ec2 describe-instances', 'aws ec2 describe-instances --query "Reservations[].Instances[].[InstanceId,InstanceType]" --output table']) await type(p, c);
+  const wide = await p.$$eval('.t-out .wide', (l) => l.map((e) => [getComputedStyle(e).whiteSpaceCollapse + getComputedStyle(e).textWrapMode, e.textContent.slice(0, 5)]));
+  assert.deepEqual(wide, [['preservenowrap', '{\n   '], ['preservenowrap', '-----']], 'JSON and tables keep their shape on a phone');
+  assert.ok(await overflow(p) <= 0, 'and the page itself does not get wider');
+  await p.screenshot({ path: join(shots, 'aws-answers-phone.png') });
+}
+
 async function solveByTyping() {
   const p = await open(1366, 820);
   await go(p, '#/lab/linux-files');
@@ -416,7 +426,7 @@ async function flooded() {
   }
 }
 
-const all = { lessons1: lessons(0), lessons2: lessons(1), simulations, simsPhone1: simulationsPhone(0), simsPhone2: simulationsPhone(1), simsPhone3: simulationsPhone(2), everyLab, homePage, incidentsTab, firstVisit, motionAndSound, touch, loadAndTraffic, reducedMotion, shop, flooded, solveByTyping, incident, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
+const all = { lessons1: lessons(0), lessons2: lessons(1), simulations, simsPhone1: simulationsPhone(0), simsPhone2: simulationsPhone(1), simsPhone3: simulationsPhone(2), everyLab, homePage, incidentsTab, firstVisit, motionAndSound, touch, loadAndTraffic, reducedMotion, shop, flooded, solveByTyping, awsAnswers, incident, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
 // Names after the command run only those parts.
 const names = process.argv.slice(2);
 const jobs = Object.fromEntries(Object.entries(all).filter(([n]) => !names.length || names.includes(n)));
