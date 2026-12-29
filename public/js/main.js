@@ -1,0 +1,295 @@
+import { TRACKS, incidents, ALL, BREAKS, byId, createWorld, act } from './labs/index.js';
+import { Store, serialize, deserialize, empty, LIMITS } from './progress.js';
+import { drawView, sendTraffic, viewsFor, viewName, esc } from './viz.js';
+import { drawShip, runShip } from './ship.js';
+import { play } from './sound.js';
+import { Terminal } from './terminal.js';
+import { REFERENCE } from './reference.js';
+
+const app = document.getElementById('app');
+const $ = (s, el = app) => el.querySelector(s);
+const fmt = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+let storage = null;
+try { storage = window.localStorage; } catch { /* storage is blocked, so progress lasts until the tab closes */ }
+const store = new Store(ALL.map((l) => l.id), storage);
+let cleanup = null;
+const toLoad = []; // labs finished since the ship was last on screen
+
+const GROUPS = [...TRACKS, { id: 'incident', name: 'Incidents', labs: incidents }];
+const count = (labs) => labs.filter((l) => store.isDone(l.id)).length;
+const nextLab = (after) => { const i = after ? ALL.findIndex((l) => l.id === after) : -1; return [...ALL.slice(i + 1), ...ALL.slice(0, i + 1)].find((l) => !store.isDone(l.id)); };
+
+// ---- home -------------------------------------------------------------------------------------
+
+function row(l) {
+  const p = store.data.labs[l.id];
+  const st = p?.done ? 'Done' : store.session(l.id).length ? 'Continue' : 'Start';
+  return `<li><a href="#/lab/${l.id}" data-testid="lab-link-${l.id}" class="${p?.done ? 'done' : ''}"><b>${esc(l.title)}</b><span>${l.level}, ${l.minutes} min</span><i>${st}</i></a></li>`;
+}
+
+function home() {
+  const done = count(ALL);
+  const next = nextLab();
+  const loading = toLoad.splice(0).filter((id) => store.isDone(id));
+  document.title = 'Drydock: hands-on DevOps practice';
+  app.innerHTML = `<section class="hero"><div class="wrap">
+      <div class="lead"><h1>Learn DevOps with your hands on the keyboard</h1>
+      <p>Type real commands and watch the system change. Start with your first <code>ls</code>, or go straight to a broken cluster and fix it.</p>
+      <p class="actions">${next ? `<a class="btn" href="#/lab/${next.id}" data-testid="home-start-link">${done ? 'Continue' : 'Start'}: ${esc(next.title)}</a>` : ''}<a class="btn ghost" href="#incidents" data-jump="incidents" data-testid="home-incidents-link">Try an incident</a></p></div>
+      ${drawShip(GROUPS, (id) => store.isDone(id), loading)}
+      <p class="under">Every container is a lab. The dock fills as you finish them: <b>${done} of ${ALL.length}</b> done.</p>
+    </div></section>
+    <section class="wrap tracks">${TRACKS.map((t) => `<article class="t-${t.id}"><header><h2>${esc(t.name)}</h2><p>${esc(t.blurb)}</p><em>${count(t.labs)}/${t.labs.length}</em></header><ul class="labs">${t.labs.map(row).join('')}</ul></article>`).join('')}</section>
+    <section class="night" id="incidents"><div class="wrap"><header><h2>Incidents</h2><p>Something is down. You get the page, the terminal and no instructions. Any fix that works counts.</p></header>
+      <ul class="incs">${incidents.map((i) => { const m = /^(SEV-\d)\. (.*?[.?])(\s|$)/.exec(i.pager); return `<li><a href="#/lab/${i.id}" data-testid="lab-link-${i.id}" class="${store.isDone(i.id) ? 'done' : ''}"><span>${m[1]}, ${esc(i.topic)}, ${i.level}</span><b>${esc(i.title)}</b><p>${fmt(m[2])}</p><i>${store.isDone(i.id) ? 'Resolved' : 'Take the page'}</i></a></li>`; }).join('')}</ul></div></section>
+    <section class="wrap more"><a href="#/lab/sandbox" data-testid="home-sandbox-link"><h3>Open sandbox</h3><p>Every tool in one world, with no goals. Break whatever you like.</p></a>
+      <a href="real.html" data-testid="home-real-link"><h3>Real Mode</h3><p>A real Linux shell in an isolated container. Needs Docker and the local version of this site.</p></a>
+      <a href="#/reference" data-testid="home-reference-link"><h3>Command reference</h3><p>The commands worth remembering, by the question they answer.</p></a></section>`;
+  cleanup = runShip($('.ship'), $('.under'), loading);
+  $('[data-jump]').onclick = (e) => { e.preventDefault(); document.getElementById('incidents').scrollIntoView(); };
+}
+
+// ---- lab workspace ----------------------------------------------------------------------------
+
+function labPage(id) {
+  const lab = byId(id);
+  if (!lab) { location.hash = '#/'; return; }
+  const isInc = lab.track === 'incident';
+  const p = id === 'sandbox' ? { step: 0, hints: 0, done: 0, started: 0 } : store.lab(id);
+  let w;
+  let acts = [];
+  let step = 0;
+  let best = 0;
+  let shown = {};
+  let hintN = 0;
+  let resolved = false;
+  let view = viewsFor(lab)[0];
+  let editing = null;
+  let painted = 0;
+  let opened = Date.now();
+  let took = 0;
+  const isBox = id === 'sandbox';
+  document.title = `${lab.title} - Drydock`;
+
+  app.innerHTML = `<div class="work ${isInc ? 'inc' : ''}">
+    <aside class="brief" tabindex="0" aria-label="Instructions"><p class="crumb"><a href="#/">Labs</a> / ${isInc ? `Incident, ${esc(lab.topic)}` : lab.track === 'sandbox' ? 'Sandbox' : esc(TRACKS.find((t) => t.id === lab.track).name)}</p><h1>${esc(lab.title)}</h1><div id="guide"></div></aside>
+    <section class="desk"><div class="panel"><div class="tabs" role="tablist">${viewsFor(lab).map((v) => `<button role="tab" data-view="${v}" data-testid="view-tab-${v}">${viewName(v)}</button>`).join('')}<button role="tab" data-view="editor" data-testid="view-tab-editor">Files and editor</button></div><div class="view" id="view" tabindex="0" role="tabpanel"></div></div>
+      <div class="term" id="term"><div class="bar2"><span>Simulated terminal</span><button id="undo" data-testid="terminal-undo-button">Undo last command</button><button id="reset" data-testid="terminal-reset-button">Reset</button></div>
+        <p class="task" aria-hidden="true"></p><div class="t-scroll"><div class="t-out" role="log" aria-live="polite"></div><label class="t-in"><span class="t-prompt"></span><textarea rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Terminal input. Press Escape to leave." enterkeyhint="go" data-testid="terminal-input"></textarea></label></div><div class="keys" role="group" aria-label="Extra keys">${[['Tab', 'Tab'], ['ArrowUp', 'Up'], ['ArrowDown', 'Down'], ...['|', '/', '-', '~', '$', '"', "'", '>', '*'].map((k) => [k, k])].map(([k, t]) => `<button data-key="${esc(k)}">${esc(t)}</button>`).join('')}<button class="go" data-key="Enter" data-testid="terminal-run-button">Run</button></div></div></section></div>`;
+
+  const term = new Terminal($('#term'), (line) => run(line));
+
+  // Rebuilds the world by replaying actions, which is how resume and undo work.
+  function rebuild(list, quiet) {
+    w = createWorld(lab);
+    w.history = [];
+    acts = [];
+    step = 0;
+    resolved = false;
+    painted = 0;
+    term.world = w;
+    term.clear();
+    term.print(id === 'sandbox' ? 'Type help to see what is available.' : 'Type help for the command list. Tab completes.', 'dim');
+    advance(quiet);
+    for (const a of list) perform(a, true);
+    term.refresh();
+    paint();
+  }
+
+  function advance(quiet) {
+    if (isInc) { const was = resolved; resolved = lab.goals.every((g) => g.check(w)); if (resolved && !was && !quiet) { took = Date.now() - opened; finish(); return 'win'; } return null; }
+    if (isBox) { const was = resolved; const b = BREAKS[w.broken]; resolved = !!b && b.check(w); return resolved && !was && !quiet ? 'win' : null; }
+    const from = step;
+    while (step < lab.steps.length && lab.steps[step].check(w)) step++;
+    if (step > from && !quiet) { hintN = 0; if (step === lab.steps.length) finish(); }
+    best = Math.max(best, step);
+    return step === from || quiet ? null : step === lab.steps.length ? 'win' : 'step';
+  }
+
+  function finish() {
+    if (!p.done) { p.done = Date.now(); toLoad.push(id); }
+    store.save();
+  }
+
+  function perform(a, quiet) {
+    if (typeof a === 'string' && a.startsWith('drydock-break ')) { resolved = false; shown = {}; hintN = 0; term.print('Something just broke.', 'alarm'); }
+    else if (typeof a === 'string') { term.echo(a); w.history.push(a); }
+    else term.print(`Saved ${a.edit}`, 'dim');
+    if (typeof a === 'string' && !a.trim()) return;
+    let r;
+    try { r = act(w, a); } catch (e) {
+      if (e.name === 'Error' && e.code != null) r = { out: '', err: e.message, code: 1 };
+      else { console.error(e); r = { out: '', err: 'The simulator hit an internal error. Use Undo to step back.', code: 1 }; }
+    }
+    if (w.clear) term.clear();
+    term.print(r.out);
+    term.print(r.err, r.code ? 'err' : 'note');
+    acts.push(a);
+    const event = advance(quiet);
+    if (!quiet) {
+      play(event ?? (r.code ? 'error' : 'run'));
+      if (r.code) { const t = $('.t-in'); t.classList.remove('bad'); void t.offsetWidth; t.classList.add('bad'); }
+    }
+    if (w.edit && !quiet) openFile(w.edit);
+  }
+
+  function run(a) {
+    if (acts.length >= LIMITS.actions) { term.print('This session has reached its limit. Use Reset to start fresh.', 'err'); return; }
+    if (!p.started) p.started = Date.now();
+    perform(a, false);
+    persist();
+    term.refresh();
+    paint();
+    term.box.scrollTop = term.box.scrollHeight;
+    term.reveal();
+  }
+
+  function persist() { if (id !== 'sandbox') { p.step = step; } store.setSession(id, acts); }
+
+  function openFile(e) { editing = { path: e.path, root: e.root, after: e.after, text: w.fs.get(e.path)?.c ?? '' }; view = 'editor'; paint(); $('#code')?.focus(); }
+
+  function paint() {
+    app.querySelectorAll('.tabs button').forEach((b) => { const on = b.dataset.view === view; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
+    if (view !== 'editor') drawView(view, w, $('#view'));
+    else editor();
+    guide();
+    $('#undo').disabled = !acts.length;
+  }
+
+  function editor() {
+    const el = $('#view');
+    if (editing) {
+      if (el.dataset.path === editing.path && $('#code', el)) return;
+      el.dataset.path = editing.path;
+      el.innerHTML = `<div class="ed"><p class="mono">${esc(editing.path)}${editing.root ? ' (as root)' : ''}</p><textarea id="code" spellcheck="false" autocapitalize="off" aria-label="File contents. Press Escape, then Tab, to leave." data-testid="editor-input"></textarea><p class="actions"><button class="btn" id="save" data-testid="editor-save-button">${editing.after ? 'Save and apply' : 'Save'}</button><button class="btn ghost" id="cancel" data-testid="editor-cancel-button">Close without saving</button></p></div>`;
+      const code = $('#code', el);
+      code.value = editing.text;
+      let trap = true;
+      const save = () => { const a = { edit: editing.path, content: code.value, ...(editing.root ? { root: true } : {}), ...(editing.after ? { after: editing.after } : {}) }; if (a.content && !a.content.endsWith('\n')) a.content += '\n'; if (a.content.length > LIMITS.text) { term.print('That file is too large to save here.', 'err'); return; } editing = null; view = viewsFor(lab)[0]; run(a); term.input.focus(); };
+      code.onkeydown = (e) => {
+        if (e.key === 'Tab' && trap && !e.shiftKey) { e.preventDefault(); code.setRangeText('  ', code.selectionStart, code.selectionEnd, 'end'); }
+        else if (e.key === 'Escape') trap = false;
+        else if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); }
+        else trap = true;
+      };
+      $('#save', el).onclick = save;
+      $('#cancel', el).onclick = () => { editing = null; view = viewsFor(lab)[0]; paint(); term.input.focus(); };
+      return;
+    }
+    delete el.dataset.path;
+    const files = Object.keys(w.fs.nodes).filter((f) => w.fs.get(f).t === 'f' && !/\/\.git\/|node_modules|^\/etc\/(hostname|os-release)|tfstate|lock/.test(f) && w.fs.get(f).s == null && /^\/(home|etc|srv)/.test(f)).sort();
+    el.innerHTML = `<p>Open a file, or type <code>edit path/to/file</code> in the terminal to create one.</p><ul class="pick">${files.map((f) => `<li><button data-file="${esc(f)}">${esc(f.replace('/home/dev/', '~/'))}</button></li>`).join('')}</ul>`;
+    el.querySelectorAll('[data-file]').forEach((b) => { b.onclick = () => openFile({ path: b.dataset.file, root: !w.fs.can(b.dataset.file, 2) }); });
+  }
+
+  const solution = (list) => `<div class="sol"><h4>One way to do it</h4>${list.map((a) => (typeof a === 'string' ? `<pre>${esc(a)}</pre>` : `<p class="mono">${esc(a.edit.replace('/home/dev/', '~/'))}</p><pre>${esc(a.content)}</pre>`)).join('')}<button class="btn small" id="doit" data-testid="lab-run-solution-button">Run it for me</button></div>`;
+
+  const clock = (ms) => { const s = Math.floor(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+  const loaded = `<svg class="loaded t-${lab.track}" viewBox="0 0 200 92" aria-hidden="true"><path class="deck" d="M0 82h200v10H0z"/><g><path class="cable" d="M100 -90V34M100 34L58 50M100 34L142 50"/><rect x="50" y="50" width="100" height="32"/><path class="ribs" d="M62 56v20M74 56v20M86 56v20M98 56v20M110 56v20M122 56v20M134 56v20"/></g></svg>`;
+
+  function sandboxGuide(g) {
+    const b = BREAKS[w.broken];
+    const pop = resolved && painted !== -1 - w.broken ? 'pop' : '';
+    painted = resolved ? -1 - w.broken : 0;
+    g.innerHTML = `${lab.intro.map((t) => `<p>${fmt(t)}</p>`).join('')}${b ? `<p class="pager">${fmt(b.text)}</p><ul class="goals"><li class="${resolved ? 'ok' : ''}">${fmt(b.goal)}</li></ul>${resolved ? `<div class="win ${pop}" role="status"><h2>Fixed</h2><p>You found it.</p></div>` : ''}${!resolved && hintN ? `<p class="hint">${fmt(b.hint)}</p>` : ''}${!resolved && shown.sol ? solution(b.fix) : ''}` : '<p>Want practice without a script? Let Drydock break something, then find out what.</p>'}
+      <p class="actions">${b && !resolved ? `${hintN ? '' : '<button class="btn ghost small" id="hint" data-testid="lab-hint-button">Hint</button>'}${shown.sol ? '' : '<button class="btn ghost small" id="sol" data-testid="lab-solution-button">Show the fix</button>'}` : `<button class="btn" id="break" data-testid="sandbox-break-button">Break something${b ? ' else' : ''}</button>`}</p>`;
+    const go = $('#break', g);
+    if (go) go.onclick = () => { const left = BREAKS.map((_, i) => i).filter((i) => i !== w.broken); const n = left[Math.floor(Math.random() * left.length)]; w.nest = null; w.pending = null; editing = null; view = BREAKS[n].view; run(`drydock-break ${n}`); play('alarm'); term.input.focus(); };
+  }
+
+  function guide() {
+    const g = $('#guide');
+    const nx = nextLab(id);
+    const after = nx && nx.id !== id ? `<a class="btn" href="#/lab/${nx.id}" data-testid="lab-next-link">Next: ${esc(nx.title)}</a>` : '<a class="btn" href="#/">Back to all labs</a>';
+    const moved = painted < step + Number(resolved);
+    if (isBox) sandboxGuide(g);
+    else if (isInc) {
+      g.innerHTML = `<p class="clock" id="clock"></p><p class="pager">${fmt(lab.pager)}</p><h2>Resolved when</h2><ul class="goals">${lab.goals.map((x) => { const ok = x.check(w); return `<li class="${ok ? 'ok' : ''}">${fmt(x.text)}<span class="sr">${ok ? ' (met)' : ' (not met)'}</span></li>`; }).join('')}</ul>
+        ${resolved ? `<div class="win ${moved ? 'pop' : ''}" role="status">${loaded}<h2>Resolved</h2><p>${fmt(lab.debrief)}</p>${after}</div>` : ''}
+        ${lab.hints.slice(0, hintN).map((h) => `<p class="hint">${fmt(h)}</p>`).join('')}${shown.sol ? solution(lab.solve) : ''}
+        ${resolved ? '' : `<p class="actions">${hintN < lab.hints.length ? `<button class="btn ghost small" id="hint" data-testid="lab-hint-button">Hint ${hintN + 1} of ${lab.hints.length}</button>` : shown.sol ? '' : '<button class="btn ghost small" id="sol" data-testid="lab-solution-button">Show the fix</button>'}</p>`}`;
+    } else {
+      const s = lab.steps[step];
+      g.innerHTML = `${lab.intro.map((t) => `<p>${fmt(t)}</p>`).join('')}<ol class="steps">${lab.steps.slice(0, step + 1).map((x, i) => (i < step
+        ? `<li class="ok ${moved && i === step - 1 ? 'stamp' : ''}"><p>${fmt(x.do)}</p><p class="noteb">${fmt(x.note)}</p></li>`
+        : `<li class="now ${moved && step ? 'slide' : ''}"><p>${fmt(x.do)}</p>${hintN ? `<p class="hint">${fmt(x.hint)}</p>` : ''}${shown.sol === i ? solution(x.solve) : ''}<p class="actions">${hintN ? '' : '<button class="btn ghost small" id="hint" data-testid="lab-hint-button">Hint</button>'}${shown.sol === i ? '' : '<button class="btn ghost small" id="sol" data-testid="lab-solution-button">Show a solution</button>'}</p></li>`)).join('')}</ol>
+        ${lab.steps.length && s ? `<p class="quiet">Step ${step + 1} of ${lab.steps.length}</p>` : ''}${lab.steps.length && !s ? `<div class="win ${moved ? 'pop' : ''}" role="status">${loaded}<h2>Lab complete</h2><p>Keep exploring here if you like, or move on.</p>${after}</div>` : ''}`;
+    }
+    $('.task').innerHTML = isBox ? (w.broken != null && !resolved ? fmt(BREAKS[w.broken].text) : '') : isInc ? (resolved ? 'Resolved' : fmt(lab.goals.find((x) => !x.check(w))?.text ?? '')) : step < lab.steps.length ? fmt(lab.steps[step].do) : 'Lab complete';
+    if (!isBox) painted = step + Number(resolved);
+    tick();
+    const h = $('#hint', g);
+    if (h) h.onclick = () => { hintN++; p.hints++; store.save(); guide(); };
+    const so = $('#sol', g);
+    if (so) so.onclick = () => { shown.sol = isInc || isBox ? true : step; guide(); };
+    const d = $('#doit', g);
+    if (d) d.onclick = () => { const list = isBox ? BREAKS[w.broken].fix : isInc ? lab.solve : lab.steps[step].solve; editing = null; if (view === 'editor') view = viewsFor(lab)[0]; for (const a of list) run(a); };
+    const now = $('.now, .win', g);
+    if (now && now.dataset.seen == null && step + Number(resolved) > (guide.last ?? 0)) { $('.brief').scrollTo({ top: now.offsetTop - 40 }); guide.last = step + Number(resolved); }
+  }
+
+  function tick() { const c = $('#clock'); if (c) c.textContent = resolved ? (took ? `Resolved in ${clock(took)}` : 'Resolved') : `Open for ${clock(Date.now() - opened)}`; }
+  const timer = isInc ? setInterval(tick, 1000) : null;
+  $('#view').addEventListener('click', (e) => {
+    const s = e.target.closest('[data-traffic]');
+    if (s) { sendTraffic(s, w, $('#view')); return; }
+    const c = e.target.closest('[data-cmd]');
+    if (c) { play('click'); term.offer(c.dataset.cmd); }
+  });
+  $('#view').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.commit')) { e.preventDefault(); term.offer(e.target.dataset.cmd); } });
+  $('.tabs').onclick = (e) => { const v = e.target.dataset?.view; if (v) { view = v; paint(); } };
+  $('.tabs').onkeydown = (e) => { if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; const b = [...app.querySelectorAll('.tabs button')]; const i = (b.findIndex((x) => x.dataset.view === view) + (e.key === 'ArrowRight' ? 1 : b.length - 1)) % b.length; view = b[i].dataset.view; paint(); b[i].focus(); };
+  $('#undo').onclick = () => { const l = acts.slice(0, -1); editing = null; rebuild(l, true); persist(); term.input.focus(); };
+  let armed = null;
+  $('#reset').onclick = (e) => {
+    const b = e.currentTarget;
+    if (!armed && acts.length) { b.textContent = 'Click again to reset'; armed = setTimeout(() => { armed = null; b.textContent = 'Reset'; }, 3000); return; }
+    clearTimeout(armed); armed = null; b.textContent = 'Reset'; editing = null; hintN = 0; shown = {}; guide.last = 0; opened = Date.now(); took = 0; rebuild([], true); persist(); term.input.focus();
+  };
+  rebuild(store.session(id), true);
+  if (isInc && !resolved) play('alarm');
+  if (matchMedia('(min-width: 900px)').matches) term.input.focus({ preventScroll: true });
+  document.body.classList.add('app');
+  cleanup = () => { clearTimeout(armed); clearInterval(timer); document.body.classList.remove('app'); };
+}
+
+// ---- reference and progress ---------------------------------------------------------------------
+
+function reference() {
+  document.title = 'Command reference - Drydock';
+  app.innerHTML = `<section class="wrap page"><h1>Command reference</h1><p>Look for the question you have, not only for the command.</p><label class="search">Search<input id="q" type="search" autocomplete="off" data-testid="reference-search-input"></label><div id="hits" aria-live="polite"></div></section>`;
+  const draw = () => {
+    const q = $('#q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hit = REFERENCE.filter((r) => q.every((x) => r.join(' ').toLowerCase().includes(x)));
+    const tools = [...new Set(hit.map((r) => r[0]))];
+    $('#hits').innerHTML = tools.map((t) => `<h2>${esc(t)}</h2><dl class="ref">${hit.filter((r) => r[0] === t).map((r) => `<div><dt><code>${esc(r[1])}</code></dt><dd>${esc(r[2])}</dd></div>`).join('')}</dl>`).join('') || '<p>Nothing matches. Try a shorter word, such as "logs" or "undo".</p>';
+  };
+  $('#q').oninput = draw;
+  draw();
+}
+
+function progress(msg = '') {
+  document.title = 'Your progress - Drydock';
+  app.innerHTML = `<section class="wrap page"><h1>Your progress</h1><p>Progress is stored in this browser only. Export it to move to another machine or to keep a copy.</p>${store.saved || !Object.keys(store.data.labs).length ? '' : '<p class="err">This browser is not letting the site save. Export your progress before you close the tab.</p>'}
+    <ul class="sizes big">${GROUPS.map((t) => `<li class="t-${t.id}"><span>${esc(t.name)}</span><b>${count(t.labs)} of ${t.labs.length}</b><span class="bar"><i data-w="${Math.round((count(t.labs) / t.labs.length) * 100)}"></i></span></li>`).join('')}</ul>
+    <p class="actions"><button class="btn" id="exp" data-testid="progress-export-button">Export</button><label class="btn ghost">Import<input class="sr" type="file" id="imp" accept="application/json,.json" data-testid="progress-import-input"></label><button class="btn ghost" id="wipe" data-testid="progress-clear-button">Clear everything</button></p><p id="msg" role="status">${esc(msg)}</p></section>`;
+  app.querySelectorAll('[data-w]').forEach((x) => { x.style.width = `${x.dataset.w}%`; });
+  $('#exp').onclick = () => { const u = URL.createObjectURL(new Blob([serialize(store.data)], { type: 'application/json' })); const a = document.createElement('a'); a.href = u; a.download = 'drydock-progress.json'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); $('#msg').textContent = 'Exported to your downloads.'; };
+  $('#imp').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const d = f.size > LIMITS.bytes ? null : deserialize(await f.text().catch(() => ''), store.known); if (!d) { $('#msg').textContent = 'That is not a Drydock progress file. Nothing was changed.'; return; } store.replace(d); progress(`Imported. ${count(ALL)} labs are done.`); };
+  let sure = false;
+  $('#wipe').onclick = (e) => { if (!sure) { sure = true; e.currentTarget.textContent = 'Click again to clear'; return; } store.replace(empty()); progress('Everything was cleared.'); };
+}
+
+function route() {
+  cleanup?.();
+  cleanup = null;
+  const [, page, id] = location.hash.split('/');
+  if (page === 'lab') labPage(id);
+  else if (page === 'reference') reference();
+  else if (page === 'progress') progress();
+  else home();
+  document.querySelectorAll('nav a').forEach((a) => { if (a.getAttribute('href') === (location.hash || '#/')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  scrollTo(0, 0);
+}
+addEventListener('hashchange', route);
+route();

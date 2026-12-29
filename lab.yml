@@ -1,0 +1,18 @@
+# Coditas Lab: builds and runs Drydock at https://drydock.coditas.net
+version: 1
+name: drydock
+runtime: node22
+size: small
+
+build:
+  # The site has no build step, and the browser libraries are already in public/vendor.
+  install: npm ci --ignore-scripts --omit=dev
+
+services:
+  web:
+    start: node server/index.js
+    port: 4600
+    healthcheck: /health
+
+env:
+  NODE_ENV: production

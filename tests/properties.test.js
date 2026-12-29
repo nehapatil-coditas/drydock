@@ -1,0 +1,71 @@
+// Property-based tests. fast-check prints the seed and the shrunk counterexample when a property fails.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fc from 'fast-check';
+import { parse, quote, splitArgs, ShellError } from '../public/js/sim/shell.js';
+import { World } from '../public/js/sim/world.js';
+import { newCluster } from '../public/js/sim/k8s.js';
+import { merge3, hunks } from '../public/js/sim/git.js';
+import { fmtHcl } from '../public/js/sim/terraform.js';
+import { serialize, deserialize, VERSION } from '../public/js/progress.js';
+import { ALL } from '../public/js/labs/index.js';
+
+const known = ALL.map((l) => l.id);
+const line = fc.stringMatching(/^[a-z ]{0,8}$/);
+const text = fc.array(line, { maxLength: 12 }).map((l) => l.map((x) => x + '\n').join(''));
+const arg = fc.oneof(fc.string({ maxLength: 20 }), fc.constantFrom("it's", '$HOME', 'a b', '', '*', '"x"', '\\', 'a\nb', '#c'));
+const shellish = fc.array(fc.constantFrom('echo', 'ls', '|', '&&', '||', ';', '>', '<', '<<', "'", '"', '$(', ')', '${', '}', '\\', '\n', ' ', 'EOF', '*', '2>&1', 'x', '/tmp/f'), { maxLength: 25 }).map((a) => a.join(' '));
+const action = fc.oneof(fc.string({ maxLength: 60 }), fc.record({ edit: fc.constantFrom('/home/dev/a.yml', '/etc/x'), content: fc.string({ maxLength: 80 }) }));
+const progress = fc.record({
+  version: fc.constant(VERSION),
+  labs: fc.dictionary(fc.constantFrom(...known), fc.record({ step: fc.nat(50), hints: fc.nat(100), done: fc.nat(), started: fc.nat() }), { maxKeys: 10 }),
+  sessions: fc.dictionary(fc.constantFrom(...known, 'sandbox'), fc.array(action, { maxLength: 8 }), { maxKeys: 5 }),
+});
+const plain = (o) => JSON.parse(JSON.stringify(o));
+
+test('round trip: quoting arguments and splitting them again returns the same arguments', () => {
+  return fc.assert(fc.property(fc.array(arg, { minLength: 1, maxLength: 6 }), (a) => { assert.deepEqual(splitArgs(quote(a)), a); }));
+});
+test('round trip: exported progress imports unchanged', () => {
+  return fc.assert(fc.property(progress, (p) => { assert.deepEqual(plain(deserialize(serialize(p), known)), plain(p)); }));
+});
+test('invariant: importing arbitrary JSON never yields unknown labs or throws', () => {
+  return fc.assert(fc.property(fc.oneof(fc.jsonValue(), fc.record({ version: fc.constant(VERSION), labs: fc.jsonValue(), sessions: fc.jsonValue() })), (j) => {
+    const d = deserialize(JSON.stringify(j), known);
+    if (d) for (const id of Object.keys(d.labs)) assert.ok(known.includes(id));
+  }));
+});
+test('invariant: the parser either returns a command list or a ShellError', () => {
+  return fc.assert(fc.property(shellish, (s) => { try { assert.ok(Array.isArray(parse(s))); } catch (e) { assert.ok(e instanceof ShellError, e.stack); } }), { numRuns: 500 });
+});
+test('invariant: no typed line crashes the simulator', () => {
+  const w = new World({ k8s: newCluster() });
+  const cmds = fc.tuple(fc.constantFrom('git', 'docker', 'docker compose', 'kubectl', 'terraform', 'gh', 'promtool', 'sed', 'awk', 'find', 'grep', 'tar', 'systemctl', 'curl', 'npm', 'aws'), fc.array(fc.constantFrom('get', 'run', '-n', '--', '-', 'pods', 'state', 'list', 'network', 'rm', 'logs', 'x', '--all', '-f', 'deploy/x', '/', '.', 'exec', 'set', 'image', 'create', 'secret', 'init', 'commit', '-m', 'view', 'query', 'instant', 'volume', 'inspect', 'rollout', 'undo', 'taint', 'nodes'), { maxLength: 5 })).map(([c, a]) => [c, ...a].join(' '));
+  return fc.assert(fc.property(fc.oneof(cmds, shellish), (s) => { const r = w.exec(s); assert.equal(typeof r.out, 'string'); assert.equal(typeof r.code, 'number'); }), { numRuns: 3000 });
+});
+test('every subcommand answers sensibly when its arguments are missing', () => {
+  const w = new World({ k8s: newCluster() });
+  for (const [tool, subs] of Object.entries({
+    kubectl: 'get describe logs apply create delete scale rollout set expose exec run edit patch label cordon uncordon drain taint top port-forward autoscale config explain',
+    docker: 'build exec history images inspect logs network ps pull push restart rm rmi run start stats stop system tag volume',
+    'docker compose': 'up down ps logs exec build restart config', systemctl: 'start stop restart status enable disable reload',
+    git: 'clone stash', gh: 'run pr secret', terraform: 'init plan apply state import force-unlock', promtool: 'check query test',
+  })) for (const s of subs.split(' ')) for (const x of ['', ' x', ' x y', ' /', ' x /', ' x y /', ' --all']) { const r = w.exec(`${tool} ${s}${x}`); assert.doesNotMatch(r.out + r.err, /\bundefined\b|\[object|NaN/, `${tool} ${s}${x}`); w.pending = null; w.nest = null; }
+});
+test('invariant: applying the hunks of a diff to the old text gives the new text', () => {
+  return fc.assert(fc.property(fc.array(line, { maxLength: 12 }), fc.array(line, { maxLength: 12 }), (a, b) => { const out = [...a]; for (const h of hunks(a, b).reverse()) out.splice(h.s, h.e - h.s, ...h.lines); assert.deepEqual(out, b); }));
+});
+test('invariant: a merge where only one side changed takes that side', () => {
+  return fc.assert(fc.property(text, text, (base, b) => { assert.deepEqual(merge3(base, base, b), { text: b, conflict: false }); assert.deepEqual(merge3(base, b, base), { text: b, conflict: false }); }));
+});
+test('invariant: a Deployment converges on the replica count that was asked for', () => {
+  return fc.assert(fc.property(fc.array(fc.integer({ min: 0, max: 8 }), { minLength: 1, maxLength: 6 }), (ns) => {
+    const w = new World({ k8s: newCluster() });
+    w.exec('kubectl create deployment web --image=nginx:1.27');
+    for (const n of ns) { w.exec(`kubectl scale deploy/web --replicas=${n}`); assert.equal(w.k8s.pods.filter((p) => p.ready).length, n); }
+  }), { numRuns: 60 });
+});
+test('idempotence: formatting Terraform twice changes nothing more', () => {
+  const src = fc.array(fc.constantFrom('resource "a" "b" {', '}', 'x = 1', 'longer = "y"', 'tags = {', '', '# note', 'l = [', ']'), { maxLength: 15 }).map((l) => l.join('\n'));
+  return fc.assert(fc.property(src, (s) => { const once = fmtHcl(s); assert.equal(fmtHcl(once), once); }));
+});
