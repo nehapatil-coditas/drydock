@@ -1,4 +1,4 @@
-# Coditas Lab: builds and runs Drydock at https://drydock.coditas.net
+# Coditas Lab: builds and runs Drydock at https://drydock.coditas.app
 version: 1
 name: drydock
 runtime: node22

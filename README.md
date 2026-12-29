@@ -2,9 +2,10 @@
 
 A hands-on DevOps playground. You type real commands into a terminal in the browser, and a live diagram shows what they change.
 
+- 29 short lessons with examples you can run, a live diagram and a few questions: three for complete beginners, and one before each lab
 - 26 guided labs: Linux, Git, Docker, Kubernetes, CI/CD, Terraform and monitoring, from beginner to advanced
 - 12 incidents: something is broken, you get the page and a terminal, and any fix that works counts
-- A sandbox with every tool, where Drydock can break something for you to find, and a searchable command reference
+- A sandbox with every tool, where Drydock can break something for you to find, and a searchable reference of words and commands
 - Diagrams you can use: click an item to get the command that inspects it, or send test traffic through a Kubernetes Service
 - Real Mode: five optional workshops in real, isolated Linux containers
 

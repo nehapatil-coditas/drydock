@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { createApp } from '../server/index.js';
 import { ALL } from '../public/js/labs/index.js';
+import { LESSONS } from '../public/js/learn/index.js';
 
 const exe = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => p && existsSync(p));
 if (!exe) { console.error('No Chrome or Edge found. Set BROWSER_PATH.'); process.exit(1); }
@@ -31,7 +32,7 @@ async function open(width, height, scheme = 'light') {
 const type = async (p, s) => { await p.type(T('terminal-input'), s); await p.keyboard.press('Enter'); };
 const text = (p, s) => p.$eval(s, (e) => e.textContent);
 const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-const go = async (p, hash) => { await p.goto(U + hash, { waitUntil: 'load' }); await p.evaluate(() => document.fonts.ready); };
+const go = async (p, hash) => { await p.goto(U + hash, { waitUntil: 'load' }); await p.evaluate(() => document.fonts.ready); await p.waitForSelector('#app h1', { timeout: 5000 }); };
 
 async function solveByTyping() {
   const p = await open(1366, 820);
@@ -84,9 +85,59 @@ async function everyLab() {
   }
 }
 
+// Reads lessons like a visitor: runs every example, answers wrong and right, then goes on to the lab.
+async function lessons() {
+  const p = await open(1366, 820);
+  for (const l of LESSONS) {
+    await go(p, `#/learn/${l.id}`);
+    const tries = l.parts.flatMap((x) => x.tries ?? []);
+    for (const [i, t] of tries.entries()) {
+      await p.click(T(`lesson-run-${i}`));
+      const out = await text(p, `[data-n="${i}"] .t-out`);
+      assert.match(out, t.want ?? /no output/, `${l.id}: ${t.cmd}`);
+    }
+    if (l.view) assert.doesNotMatch(await text(p, 'aside .view'), /could not be drawn|undefined|\[object/, `${l.id} diagram`);
+    for (const [i, q] of l.quiz.entries()) for (const j of [(q.right + 1) % q.a.length, q.right]) await p.click(T(`lesson-answer-${i}-${j}`));
+    assert.match(await text(p, '#onward'), /Lesson learned/, l.id);
+    if (['linux-files', 'k8s-service', 'git-first', 'start-devops'].includes(l.id)) { await p.evaluate(() => scrollTo(0, 500)); await p.screenshot({ path: join(shots, `lesson-${l.id}.png`) }); await p.screenshot({ path: join(shots, `lesson-${l.id}-full.png`), fullPage: true }); }
+  }
+  await go(p, '#/progress');
+  assert.match(await text(p, '#app'), /Learned29 of 29/);
+  await go(p, '#/learn/linux-files');
+  await p.click(T('lesson-command-2'), { clickCount: 3 });
+  await p.keyboard.type('ls /etc');
+  await p.keyboard.press('Enter');
+  assert.match(await text(p, '[data-n="2"]'), /You changed the command/);
+  await p.click('[data-n="2"] .say button');
+  assert.match(await text(p, '[data-n="2"] .say'), /you moved/);
+  await p.type(T('lesson-command-free'), 'pwd\n');
+  assert.match(await text(p, '[data-n="free"] .t-out'), /home.dev.site/);
+  await p.click(T('lesson-next-link'));
+  await p.waitForSelector(T('terminal-input'));
+  assert.match(await text(p, '.teach'), /Read the lesson: Files, directories and paths/);
+}
+
+// The first visit on a phone: from the home page into the first lessons by touch.
+async function firstVisit() {
+  const p = await open(360, 760);
+  await p.setViewport({ width: 360, height: 760, isMobile: true, hasTouch: true });
+  await go(p, '');
+  await p.tap(T('home-start-link'));
+  await p.waitForSelector('.lesson');
+  await p.tap(T('lesson-next-link'));
+  await p.waitForSelector(T('lesson-run-0'));
+  await p.tap(T('lesson-run-0'));
+  await p.tap(T('lesson-run-2'));
+  assert.equal(await p.$eval('aside', (e) => e.previousElementSibling.dataset.n), '2', 'the diagram follows the example');
+  assert.ok((await overflow(p)) <= 0, 'lesson scrolls sideways');
+  await p.$eval('[data-n="2"]', (e) => e.scrollIntoView());
+  await p.screenshot({ path: join(shots, 'lesson-phone.png') });
+  for (const l of LESSONS) { await go(p, `#/learn/${l.id}`); assert.ok((await overflow(p)) <= 0, `${l.id} scrolls sideways on a phone`); const cut = await p.$$eval('.try textarea', (a) => a.filter((t) => t.scrollHeight - t.clientHeight > 1).map((t) => t.value)); assert.deepEqual(cut, [], `${l.id} hides part of a command`); }
+}
+
 async function layouts(width, height, scheme) {
   const p = await open(width, height, scheme);
-  for (const [name, h] of [['home', ''], ['labv', '#/lab/k8s-service'], ['ref', '#/reference'], ['prog', '#/progress'], ['real', 'real.html']]) {
+  for (const [name, h] of [['home', ''], ['labv', '#/lab/k8s-service'], ['lesson', '#/learn/docker-run'], ['ref', '#/reference'], ['prog', '#/progress'], ['real', 'real.html']]) {
     await go(p, h);
     if (name === 'real') await p.waitForFunction(() => !/Checking/.test(document.querySelector('#status').textContent));
     assert.ok((await overflow(p)) <= 0, `${name} scrolls sideways at ${width}px`);
@@ -156,6 +207,9 @@ async function reducedMotion() {
   await p.click(T('view-send-traffic-button'));
   await p.waitForFunction(() => /^8 of 8/.test(document.querySelector('.answer')?.textContent));
   assert.equal(await p.evaluate(() => document.getAnimations().length), 0, 'nothing moves in a lab');
+  await go(p, '#/learn/linux-files');
+  await p.click(T('lesson-run-1'));
+  assert.equal(await p.evaluate(() => document.getAnimations().length), 0, 'nothing moves in a lesson');
 }
 
 // Solves by touch at phone size, using the extra keys.
@@ -223,7 +277,7 @@ async function realMode() {
   return '';
 }
 
-const jobs = { realMode, motionAndSound, touch, loadAndTraffic, reducedMotion, flooded, solveByTyping, incident, everyLab, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
+const jobs = { lessons, firstVisit, realMode, motionAndSound, touch, loadAndTraffic, reducedMotion, flooded, solveByTyping, incident, everyLab, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
 const res = await Promise.allSettled(Object.values(jobs).map((f) => f()));
 res.forEach((r, i) => { console.log(`${r.status === 'fulfilled' ? 'ok  ' : 'FAIL'} ${Object.keys(jobs)[i]}${r.value ? ` (${r.value})` : ''}${r.reason ? `\n${r.reason.stack}` : ''}`); });
 if (problems.length) console.log('Console problems:\n' + [...new Set(problems)].join('\n'));

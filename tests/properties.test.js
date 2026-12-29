@@ -9,8 +9,10 @@ import { merge3, hunks } from '../public/js/sim/git.js';
 import { fmtHcl } from '../public/js/sim/terraform.js';
 import { serialize, deserialize, VERSION } from '../public/js/progress.js';
 import { ALL } from '../public/js/labs/index.js';
+import { LESSONS } from '../public/js/learn/index.js';
 
 const known = ALL.map((l) => l.id);
+const taught = LESSONS.map((l) => l.id);
 const line = fc.stringMatching(/^[a-z ]{0,8}$/);
 const text = fc.array(line, { maxLength: 12 }).map((l) => l.map((x) => x + '\n').join(''));
 const arg = fc.oneof(fc.string({ maxLength: 20 }), fc.constantFrom("it's", '$HOME', 'a b', '', '*', '"x"', '\\', 'a\nb', '#c'));
@@ -20,6 +22,7 @@ const progress = fc.record({
   version: fc.constant(VERSION),
   labs: fc.dictionary(fc.constantFrom(...known), fc.record({ step: fc.nat(50), hints: fc.nat(100), done: fc.nat(), started: fc.nat() }), { maxKeys: 10 }),
   sessions: fc.dictionary(fc.constantFrom(...known, 'sandbox'), fc.array(action, { maxLength: 8 }), { maxKeys: 5 }),
+  lessons: fc.dictionary(fc.constantFrom(...taught), fc.integer({ min: 1, max: 8.64e15 }), { maxKeys: 10 }),
 });
 const plain = (o) => JSON.parse(JSON.stringify(o));
 
@@ -27,11 +30,16 @@ test('round trip: quoting arguments and splitting them again returns the same ar
   return fc.assert(fc.property(fc.array(arg, { minLength: 1, maxLength: 6 }), (a) => { assert.deepEqual(splitArgs(quote(a)), a); }));
 });
 test('round trip: exported progress imports unchanged', () => {
-  return fc.assert(fc.property(progress, (p) => { assert.deepEqual(plain(deserialize(serialize(p), known)), plain(p)); }));
+  return fc.assert(fc.property(progress, (p) => { assert.deepEqual(plain(deserialize(serialize(p), known, taught)), plain(p)); }));
+});
+test('progress saved before there were lessons still loads', () => {
+  const old = { version: VERSION, labs: { [known[0]]: { step: 5, hints: 1, done: 9, started: 8 } }, sessions: {} };
+  assert.deepEqual(plain(deserialize(JSON.stringify(old), known, taught)), { ...old, lessons: {} });
 });
 test('invariant: importing arbitrary JSON never yields unknown labs or throws', () => {
-  return fc.assert(fc.property(fc.oneof(fc.jsonValue(), fc.record({ version: fc.constant(VERSION), labs: fc.jsonValue(), sessions: fc.jsonValue() })), (j) => {
-    const d = deserialize(JSON.stringify(j), known);
+  return fc.assert(fc.property(fc.oneof(fc.jsonValue(), fc.record({ version: fc.constant(VERSION), labs: fc.jsonValue(), sessions: fc.jsonValue(), lessons: fc.jsonValue() })), (j) => {
+    const d = deserialize(JSON.stringify(j), known, taught);
+    if (d) for (const id of Object.keys(d.lessons)) assert.ok(taught.includes(id));
     if (d) for (const id of Object.keys(d.labs)) assert.ok(known.includes(id));
   }));
 });

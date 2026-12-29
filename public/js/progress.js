@@ -3,7 +3,7 @@ export const VERSION = 1;
 export const LIMITS = { bytes: 400_000, actions: 300, sessions: 6, text: 20_000 };
 const KEY = 'drydock';
 
-export const empty = () => ({ version: VERSION, labs: {}, sessions: {} });
+export const empty = () => ({ version: VERSION, labs: {}, sessions: {}, lessons: {} });
 
 const int = (v, max) => (Number.isInteger(v) && v >= 0 && v <= max ? v : 0);
 const cleanAction = (a) => {
@@ -13,8 +13,8 @@ const cleanAction = (a) => {
   return { edit: a.edit, content: a.content, ...(a.root === true ? { root: true } : {}), ...(typeof a.after === 'string' && a.after.length < 400 ? { after: a.after } : {}) };
 };
 
-// Returns a clean copy that keeps only known labs and well-formed values.
-export function sanitize(raw, known) {
+// Returns a clean copy that keeps only known labs, known lessons and well-formed values.
+export function sanitize(raw, known, lessons = []) {
   const out = empty();
   if (!raw || typeof raw !== 'object' || raw.version !== VERSION) return null;
   const ids = new Set(known);
@@ -24,26 +24,31 @@ export function sanitize(raw, known) {
     const acts = list.slice(0, LIMITS.actions).map(cleanAction);
     if (!acts.includes(null)) out.sessions[id] = acts;
   }
+  const taught = new Set(lessons);
+  for (const [id, v] of Object.entries(raw.lessons ?? {})) if (taught.has(id) && int(v, 8.64e15)) out.lessons[id] = v;
   return out;
 }
 
 export const serialize = (p) => JSON.stringify(p, null, 2);
-export function deserialize(text, known) {
+export function deserialize(text, known, lessons) {
   if (typeof text !== 'string' || text.length > LIMITS.bytes) return null;
-  try { return sanitize(JSON.parse(text), known); } catch { return null; }
+  try { return sanitize(JSON.parse(text), known, lessons); } catch { return null; }
 }
 
 export class Store {
-  constructor(known, storage) {
+  constructor(known, storage, lessons = []) {
     this.known = known;
+    this.lessons = lessons;
     this.storage = storage;
     this.saved = true;
     let text = null;
     try { text = storage?.getItem(KEY); } catch { this.saved = false; }
-    this.data = (text && deserialize(text, known)) || empty();
+    this.data = (text && deserialize(text, known, lessons)) || empty();
   }
   lab(id) { return (this.data.labs[id] ??= { step: 0, hints: 0, done: 0, started: 0 }); }
   isDone(id) { return !!this.data.labs[id]?.done; }
+  learned(id) { return !!this.data.lessons[id]; }
+  learn(id) { this.data.lessons[id] ??= Date.now(); this.save(); }
   session(id) { return this.data.sessions[id] ?? []; }
   setSession(id, acts) {
     const s = this.data.sessions;

@@ -1,0 +1,126 @@
+// A lesson: short text, examples that run in the simulator, a live diagram and a few questions.
+import { lessonFor, lessonWorld, trackOf } from './learn/index.js';
+import { drawView, sendTraffic, viewName, esc } from './viz.js';
+import { play } from './sound.js';
+
+export const rich = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+const where = (w) => (w.cwd === w.env.HOME ? '~' : w.cwd.replace(`${w.env.HOME}/`, '~/'));
+
+const example = (n, cmd) => `<div class="try" data-n="${n}"><form><span class="t-prompt">$</span><textarea rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" enterkeyhint="go" aria-label="${n === 'free' ? 'Try any command' : 'Example command. You can change it.'}" data-testid="lesson-command-${n}">${esc(cmd)}</textarea><button data-testid="lesson-run-${n}">Run</button></form><div class="t-out" aria-live="polite"></div></div>`;
+
+export function lessonPage(app, id, { store, next }) {
+  const l = lessonFor(id);
+  const track = trackOf(id);
+  const $ = (s, el = app) => el.querySelector(s);
+  const tries = l.parts.flatMap((p) => p.tries ?? []);
+  let n = 0;
+  const part = (p) => `<section><h2>${esc(p.h)}</h2>${p.p.map((x) => `<p>${rich(x)}</p>`).join('')}
+    ${p.flow ? `<ol class="flow">${p.flow.map(([a, b]) => `<li><b>${rich(a)}</b>${b ? `<span>${rich(b)}</span>` : ''}</li>`).join('')}</ol>` : ''}
+    ${p.table ? `<dl class="ref">${p.table.map(([a, b]) => `<div><dt><code>${esc(a)}</code></dt><dd>${rich(b)}</dd></div>`).join('')}</dl>` : ''}
+    ${p.code ? `<pre tabindex="0">${esc(p.code)}</pre>` : ''}${(p.tries ?? []).map((t) => example(n++, t.cmd)).join('')}${(p.after ?? []).map((x) => `<p>${rich(x)}</p>`).join('')}</section>`;
+
+  document.title = `${l.title} - Drydock`;
+  app.innerHTML = `<div class="wrap lesson t-${track?.id ?? 'start'} ${l.view ? '' : 'plain'}"><article>
+    <p class="crumb"><a href="#/">Learn</a> / ${esc(track?.name ?? 'Start here')}</p><h1>${esc(l.title)}</h1><p class="goal">${rich(l.goal)}</p>
+    ${l.view ? '<p class="quiet">Press Run on each example. You can also change the command first.</p>' : ''}
+    ${l.parts.map(part).join('')}
+    <section><h2>A common mistake</h2><p>${rich(l.slip)}</p></section>
+    <section id="quiz"><h2>Check yourself</h2>${l.quiz.map((q, i) => `<fieldset data-q="${i}"><legend>${rich(q.q)}</legend>${q.a.map((a, j) => `<button type="button" data-a="${j}" aria-pressed="false" data-testid="lesson-answer-${i}-${j}">${rich(a)}</button>`).join('')}<p class="why" role="status"></p></fieldset>`).join('')}</section>
+    <section class="onward" id="onward"></section></article>
+    ${l.view ? `<aside aria-label="Live diagram"><h2>${viewName(l.view)}, live</h2><div class="view" tabindex="0"></div><p class="quiet">Try anything else on this system:</p>${example('free', '')}</aside>` : ''}</div>`;
+
+  function onward() {
+    const done = store.learned(id);
+    const nx = next({ kind: 'learn', id });
+    $('#onward').innerHTML = `<h2>${done ? 'Lesson learned' : nx.kind === 'lab' ? 'Now practise it' : 'What comes next'}</h2>
+      <p>${nx.kind === 'lab' ? 'The lab gives you a task and a terminal. You work out the commands yourself, and there are hints if you get stuck.' : 'Keep going while it is fresh.'}${done ? '' : ' Answer the questions above to mark this lesson as learned.'}</p>
+      <p class="actions"><a class="btn" href="${nx.href}" data-testid="lesson-next-link">${esc(nx.label)}</a></p>`;
+  }
+  onward();
+
+  // ---- questions
+  const right = new Set();
+  $('#quiz').onclick = (e) => {
+    const b = e.target.closest('[data-a]');
+    if (!b) return;
+    const box = b.closest('[data-q]');
+    const q = l.quiz[box.dataset.q];
+    const ok = Number(b.dataset.a) === q.right;
+    box.querySelectorAll('[data-a]').forEach((x) => { x.className = x === b ? (ok ? 'yes' : 'no') : ''; x.setAttribute('aria-pressed', String(x === b)); });
+    $('.why', box).innerHTML = ok ? `<b>Right.</b> ${rich(q.why)}` : '<b>Not quite.</b> Try another answer.';
+    if (ok) right.add(box.dataset.q); else right.delete(box.dataset.q);
+    const finished = right.size === l.quiz.length && !store.learned(id);
+    play(finished ? 'win' : ok ? 'step' : 'error');
+    if (finished) { store.learn(id); onward(); }
+  };
+  if (!l.view) return null;
+
+  // ---- examples
+  let w = lessonWorld(l);
+  const aside = $('aside');
+  const view = $('.view', aside);
+  const free = $('[data-n=free]');
+  const draw = () => { drawView(l.view, w, view); $('.t-prompt', free).textContent = `${where(w)} $`; };
+  const exec = (cmd) => { try { return w.exec(cmd); } catch (e) { console.error(e); return { out: '', err: 'The simulator hit an internal error.', code: 1 }; } };
+  const fit = (t) => { t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; };
+  // Output in columns keeps its shape and scrolls sideways. Other text wraps.
+  const line = (out, text, cls) => { if (!text) return; const d = document.createElement('div'); d.className = /\S {2,}\S/.test(text) ? `${cls} grid` : cls; d.textContent = text.replace(/\n$/, ''); out.append(d); };
+
+  function run(box) {
+    const input = $('textarea', box);
+    const cmd = input.value.trim();
+    if (!cmd) return;
+    const isFree = box === free;
+    const i = Number(box.dataset.n);
+    // An example always starts from the state its lesson describes, whatever was typed before.
+    if (!isFree) { w = lessonWorld(l); for (const t of tries.slice(0, i)) exec(t.cmd); $('.t-prompt', box).textContent = `${where(w)} $`; }
+    w.nest = null; w.pending = null; w.edit = null;
+    const same = !isFree && cmd === tries[i].cmd;
+    const r = exec(cmd);
+    const out = $('.t-out', box);
+    out.replaceChildren();
+    if (isFree) line(out, `$ ${cmd}`, 'cmd');
+    line(out, r.out, '');
+    line(out, r.err, r.code ? 'err' : 'note');
+    if (w.nest || w.pending || w.edit) line(out, 'This command opens an interactive session. Use it in the lab, where the terminal supports it.', 'note');
+    else if (!r.out && !r.err) line(out, '(no output)', 'dim');
+    $('.say', box)?.remove();
+    if (!isFree) {
+      const say = document.createElement('p');
+      say.className = 'say';
+      say.innerHTML = same ? rich(tries[i].note) : 'You changed the command. <button type="button">Put the original back</button>';
+      if (!same) $('button', say).onclick = () => { input.value = tries[i].cmd; fit(input); run(box); input.focus(); };
+      box.append(say);
+      box.classList.add('ran');
+      if (narrow.matches) box.after(aside);
+    } else { input.value = ''; fit(input); }
+    play(r.code && !(same && tries[i].fails) ? 'error' : 'run');
+    draw();
+  }
+
+  // On a wide screen the diagram stays beside the text. On a narrow one it follows the example that ran last.
+  const narrow = matchMedia('(max-width: 999px)');
+  const place = () => { if (narrow.matches) ([...app.querySelectorAll('article .ran')].pop() ?? $('article .try')).after(aside); else $('.lesson').append(aside); };
+  const refit = () => app.querySelectorAll('.try textarea').forEach(fit);
+  narrow.addEventListener('change', place);
+  addEventListener('resize', refit);
+  document.fonts.ready.then(refit);
+  place();
+  app.querySelectorAll('.try').forEach((box) => {
+    const input = $('textarea', box);
+    $('form', box).onsubmit = (e) => { e.preventDefault(); run(box); };
+    input.oninput = () => fit(input);
+    input.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); run(box); } };
+  });
+  const offer = (cmd) => { const t = $('textarea', free); t.value = cmd; fit(t); t.focus(); };
+  view.onclick = (e) => {
+    const s = e.target.closest('[data-traffic]');
+    if (s) { sendTraffic(s, w, view); return; }
+    const c = e.target.closest('[data-cmd]');
+    if (c) { play('click'); offer(c.dataset.cmd); }
+  };
+  view.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.commit')) { e.preventDefault(); offer(e.target.dataset.cmd); } };
+  draw();
+  refit();
+  return () => { narrow.removeEventListener('change', place); removeEventListener('resize', refit); };
+}

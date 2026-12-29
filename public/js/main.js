@@ -5,46 +5,63 @@ import { drawShip, runShip } from './ship.js';
 import { play } from './sound.js';
 import { Terminal } from './terminal.js';
 import { REFERENCE } from './reference.js';
+import { LESSONS, PATH, START, lessonFor } from './learn/index.js';
+import { WORDS } from './learn/words.js';
+import { lessonPage, rich } from './lesson.js';
 
 const app = document.getElementById('app');
 const $ = (s, el = app) => el.querySelector(s);
 const fmt = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 let storage = null;
 try { storage = window.localStorage; } catch { /* storage is blocked, so progress lasts until the tab closes */ }
-const store = new Store(ALL.map((l) => l.id), storage);
+const store = new Store(ALL.map((l) => l.id), storage, LESSONS.map((l) => l.id));
 let cleanup = null;
 const toLoad = []; // labs finished since the ship was last on screen
 
 const GROUPS = [...TRACKS, { id: 'incident', name: 'Incidents', labs: incidents }];
 const count = (labs) => labs.filter((l) => store.isDone(l.id)).length;
-const nextLab = (after) => { const i = after ? ALL.findIndex((l) => l.id === after) : -1; return [...ALL.slice(i + 1), ...ALL.slice(0, i + 1)].find((l) => !store.isDone(l.id)); };
+
+// One path for everyone: a lesson, then its lab, and the incidents at the end. Whoever has done a lab does not need its lesson.
+const STEPS = [...PATH, ...incidents.map((l) => ({ kind: 'lab', id: l.id, title: l.title }))];
+const passed = (s) => store.isDone(s.id) || (s.kind === 'learn' && (store.learned(s.id) || (s.id === 'start-incident' ? count(incidents) > 0 : START.some((l) => l.id === s.id) && count(ALL) > 0)));
+const link = (s) => ({ ...s, href: `#/${s.kind}/${s.id}`, label: `${s.kind === 'learn' ? 'Learn' : incidents.some((l) => l.id === s.id) ? 'Incident' : 'Practise'}: ${s.title}` });
+function nextStep(after) {
+  const i = after ? STEPS.findIndex((s) => s.id === after.id && s.kind === after.kind) : -1;
+  // A lesson leads to its own lab, also when that lab was done before.
+  if (after?.kind === 'learn' && STEPS[i + 1]?.id === after.id) return link(STEPS[i + 1]);
+  const s = [...STEPS.slice(i + 1), ...STEPS.slice(0, Math.max(i, 0))].find((x) => !passed(x));
+  return s ? link(s) : { href: '#/', label: 'Back to all topics' };
+}
 
 // ---- home -------------------------------------------------------------------------------------
 
+const learnLink = (l) => `<a href="#/learn/${l.id}" data-testid="lesson-link-${l.id}" class="${store.learned(l.id) ? 'done' : ''}" aria-label="Learn: ${esc(l.title)}${store.learned(l.id) ? ', done' : ''}">Learn</a>`;
 function row(l) {
-  const p = store.data.labs[l.id];
-  const st = p?.done ? 'Done' : store.session(l.id).length ? 'Continue' : 'Start';
-  return `<li><a href="#/lab/${l.id}" data-testid="lab-link-${l.id}" class="${p?.done ? 'done' : ''}"><b>${esc(l.title)}</b><span>${l.level}, ${l.minutes} min</span><i>${st}</i></a></li>`;
+  const lesson = lessonFor(l.id);
+  const done = store.isDone(l.id);
+  return `<li><div><b>${esc(lesson.title)}</b><span>${l.level}, ${lesson.minutes} + ${l.minutes} min. Lab: ${esc(l.title)}</span></div>${learnLink(lesson)}<a href="#/lab/${l.id}" data-testid="lab-link-${l.id}" class="${done ? 'done' : ''}" aria-label="Practise: ${esc(l.title)}${done ? ', done' : ''}">${!done && store.session(l.id).length ? 'Continue' : 'Practise'}</a></li>`;
 }
 
 function home() {
   const done = count(ALL);
-  const next = nextLab();
+  const next = nextStep();
+  const begun = done || Object.keys(store.data.lessons).length;
   const loading = toLoad.splice(0).filter((id) => store.isDone(id));
   document.title = 'Drydock: hands-on DevOps practice';
   app.innerHTML = `<section class="hero"><div class="wrap">
       <div class="lead"><h1>Learn DevOps with your hands on the keyboard</h1>
-      <p>Type real commands and watch the system change. Start with your first <code>ls</code>, or go straight to a broken cluster and fix it.</p>
-      <p class="actions">${next ? `<a class="btn" href="#/lab/${next.id}" data-testid="home-start-link">${done ? 'Continue' : 'Start'}: ${esc(next.title)}</a>` : ''}<a class="btn ghost" href="#incidents" data-jump="incidents" data-testid="home-incidents-link">Try an incident</a></p></div>
+      <p>Read a short lesson, run its examples, then practise in a lab. Already experienced? Go straight to a broken cluster and fix it.</p>
+      <p class="actions">${next.id ? `<a class="btn" href="${next.href}" data-testid="home-start-link">${begun ? esc(next.label) : 'Start learning from zero'}</a>` : ''}<a class="btn ghost" href="#incidents" data-jump="incidents" data-testid="home-incidents-link">Try an incident</a></p></div>
       ${drawShip(GROUPS, (id) => store.isDone(id), loading)}
       <p class="under">Every container is a lab. The dock fills as you finish them: <b>${done} of ${ALL.length}</b> done.</p>
     </div></section>
+    <section class="wrap start"><h2>${begun ? 'The basics' : 'New to all this? Start here'}</h2><ol>${START.map((l) => `<li><div><b>${esc(l.title)}</b><span>${rich(l.goal)}</span></div>${learnLink(l)}</li>`).join('')}</ol></section>
     <section class="wrap tracks">${TRACKS.map((t) => `<article class="t-${t.id}"><header><h2>${esc(t.name)}</h2><p>${esc(t.blurb)}</p><em>${count(t.labs)}/${t.labs.length}</em></header><ul class="labs">${t.labs.map(row).join('')}</ul></article>`).join('')}</section>
-    <section class="night" id="incidents"><div class="wrap"><header><h2>Incidents</h2><p>Something is down. You get the page, the terminal and no instructions. Any fix that works counts.</p></header>
+    <section class="night" id="incidents"><div class="wrap"><header><h2>Incidents</h2><p>Something is down. You get the page, the terminal and no instructions. Any fix that works counts. First time? <a href="#/learn/start-incident">Learn how to work an incident</a>.</p></header>
       <ul class="incs">${incidents.map((i) => { const m = /^(SEV-\d)\. (.*?[.?])(\s|$)/.exec(i.pager); return `<li><a href="#/lab/${i.id}" data-testid="lab-link-${i.id}" class="${store.isDone(i.id) ? 'done' : ''}"><span>${m[1]}, ${esc(i.topic)}, ${i.level}</span><b>${esc(i.title)}</b><p>${fmt(m[2])}</p><i>${store.isDone(i.id) ? 'Resolved' : 'Take the page'}</i></a></li>`; }).join('')}</ul></div></section>
     <section class="wrap more"><a href="#/lab/sandbox" data-testid="home-sandbox-link"><h3>Open sandbox</h3><p>Every tool in one world, with no goals. Break whatever you like.</p></a>
       <a href="real.html" data-testid="home-real-link"><h3>Real Mode</h3><p>A real Linux shell in an isolated container. Needs Docker and the local version of this site.</p></a>
-      <a href="#/reference" data-testid="home-reference-link"><h3>Command reference</h3><p>The commands worth remembering, by the question they answer.</p></a></section>`;
+      <a href="#/reference" data-testid="home-reference-link"><h3>Reference</h3><p>What the words mean, and the commands worth remembering.</p></a></section>`;
   cleanup = runShip($('.ship'), $('.under'), loading);
   $('[data-jump]').onclick = (e) => { e.preventDefault(); document.getElementById('incidents').scrollIntoView(); };
 }
@@ -69,10 +86,11 @@ function labPage(id) {
   let opened = Date.now();
   let took = 0;
   const isBox = id === 'sandbox';
+  const teach = lessonFor(isInc ? 'start-incident' : id);
   document.title = `${lab.title} - Drydock`;
 
   app.innerHTML = `<div class="work ${isInc ? 'inc' : ''}">
-    <aside class="brief" tabindex="0" aria-label="Instructions"><p class="crumb"><a href="#/">Labs</a> / ${isInc ? `Incident, ${esc(lab.topic)}` : lab.track === 'sandbox' ? 'Sandbox' : esc(TRACKS.find((t) => t.id === lab.track).name)}</p><h1>${esc(lab.title)}</h1><div id="guide"></div></aside>
+    <aside class="brief" tabindex="0" aria-label="Instructions"><p class="crumb"><a href="#/">Learn</a> / ${isInc ? `Incident, ${esc(lab.topic)}` : lab.track === 'sandbox' ? 'Sandbox' : esc(TRACKS.find((t) => t.id === lab.track).name)}</p><h1>${esc(lab.title)}</h1>${teach ? `<p class="teach">${store.learned(teach.id) ? 'Need a reminder?' : 'New to this?'} <a href="#/learn/${teach.id}" data-testid="lab-lesson-link">Read the lesson: ${esc(teach.title)}</a></p>` : ''}<div id="guide"></div></aside>
     <section class="desk"><div class="panel"><div class="tabs" role="tablist">${viewsFor(lab).map((v) => `<button role="tab" data-view="${v}" data-testid="view-tab-${v}">${viewName(v)}</button>`).join('')}<button role="tab" data-view="editor" data-testid="view-tab-editor">Files and editor</button></div><div class="view" id="view" tabindex="0" role="tabpanel"></div></div>
       <div class="term" id="term"><div class="bar2"><span>Simulated terminal</span><button id="undo" data-testid="terminal-undo-button">Undo last command</button><button id="reset" data-testid="terminal-reset-button">Reset</button></div>
         <p class="task" aria-hidden="true"></p><div class="t-scroll"><div class="t-out" role="log" aria-live="polite"></div><label class="t-in"><span class="t-prompt"></span><textarea rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Terminal input. Press Escape to leave." enterkeyhint="go" data-testid="terminal-input"></textarea></label></div><div class="keys" role="group" aria-label="Extra keys">${[['Tab', 'Tab'], ['ArrowUp', 'Up'], ['ArrowDown', 'Down'], ...['|', '/', '-', '~', '$', '"', "'", '>', '*'].map((k) => [k, k])].map(([k, t]) => `<button data-key="${esc(k)}">${esc(t)}</button>`).join('')}<button class="go" data-key="Enter" data-testid="terminal-run-button">Run</button></div></div></section></div>`;
@@ -199,8 +217,9 @@ function labPage(id) {
 
   function guide() {
     const g = $('#guide');
-    const nx = nextLab(id);
-    const after = nx && nx.id !== id ? `<a class="btn" href="#/lab/${nx.id}" data-testid="lab-next-link">Next: ${esc(nx.title)}</a>` : '<a class="btn" href="#/">Back to all labs</a>';
+    const nx = nextStep({ kind: 'lab', id });
+    const skip = nx.kind === 'learn' && byId(nx.id) ? `<a href="#/lab/${nx.id}" data-testid="lab-skip-link">Skip the lesson, go to the lab</a>` : '';
+    const after = `<p class="actions"><a class="btn" href="${nx.href}" data-testid="lab-next-link">${esc(nx.label)}</a>${skip}</p>`;
     const moved = painted < step + Number(resolved);
     if (isBox) sandboxGuide(g);
     else if (isInc) {
@@ -256,26 +275,28 @@ function labPage(id) {
 // ---- reference and progress ---------------------------------------------------------------------
 
 function reference() {
-  document.title = 'Command reference - Drydock';
-  app.innerHTML = `<section class="wrap page"><h1>Command reference</h1><p>Look for the question you have, not only for the command.</p><label class="search">Search<input id="q" type="search" autocomplete="off" data-testid="reference-search-input"></label><div id="hits" aria-live="polite"></div></section>`;
+  document.title = 'Reference - Drydock';
+  app.innerHTML = `<section class="wrap page"><h1>Reference</h1><p>Words and commands. Look for the question you have, not only for the command.</p><label class="search">Search<input id="q" type="search" autocomplete="off" data-testid="reference-search-input"></label><div id="hits" aria-live="polite"></div></section>`;
   const draw = () => {
     const q = $('#q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const hit = REFERENCE.filter((r) => q.every((x) => r.join(' ').toLowerCase().includes(x)));
     const tools = [...new Set(hit.map((r) => r[0]))];
-    $('#hits').innerHTML = tools.map((t) => `<h2>${esc(t)}</h2><dl class="ref">${hit.filter((r) => r[0] === t).map((r) => `<div><dt><code>${esc(r[1])}</code></dt><dd>${esc(r[2])}</dd></div>`).join('')}</dl>`).join('') || '<p>Nothing matches. Try a shorter word, such as "logs" or "undo".</p>';
+    const words = WORDS.filter((x) => q.every((y) => `${x[0]} ${x[1]}`.toLowerCase().includes(y)));
+    $('#hits').innerHTML = (words.length ? `<h2>Words</h2><dl class="ref words">${words.map((x) => `<div><dt>${esc(x[0])}</dt><dd>${rich(x[1])} <a href="#/learn/${x[2]}" aria-label="Lesson about ${esc(x[0])}">Lesson</a></dd></div>`).join('')}</dl>` : '') + tools.map((t) => `<h2>${esc(t)}</h2><dl class="ref">${hit.filter((r) => r[0] === t).map((r) => `<div><dt><code>${esc(r[1])}</code></dt><dd>${esc(r[2])}</dd></div>`).join('')}</dl>`).join('') || (words.length ? '' : '<p>Nothing matches. Try a shorter word, such as "logs" or "undo".</p>');
   };
   $('#q').oninput = draw;
   draw();
 }
 
 function progress(msg = '') {
+  const learned = Object.keys(store.data.lessons).length;
   document.title = 'Your progress - Drydock';
-  app.innerHTML = `<section class="wrap page"><h1>Your progress</h1><p>Progress is stored in this browser only. Export it to move to another machine or to keep a copy.</p>${store.saved || !Object.keys(store.data.labs).length ? '' : '<p class="err">This browser is not letting the site save. Export your progress before you close the tab.</p>'}
-    <ul class="sizes big">${GROUPS.map((t) => `<li class="t-${t.id}"><span>${esc(t.name)}</span><b>${count(t.labs)} of ${t.labs.length}</b><span class="bar"><i data-w="${Math.round((count(t.labs) / t.labs.length) * 100)}"></i></span></li>`).join('')}</ul>
+  app.innerHTML = `<section class="wrap page"><h1>Your progress</h1><p>Progress is stored in this browser only. Export it to move to another machine or to keep a copy.</p>${store.saved || !(learned + Object.keys(store.data.labs).length) ? '' : '<p class="err">This browser is not letting the site save. Export your progress before you close the tab.</p>'}
+    <h2>Lessons</h2><ul class="sizes big"><li><span>Learned</span><b>${learned} of ${LESSONS.length}</b><span class="bar"><i data-w="${Math.round((learned / LESSONS.length) * 100)}"></i></span></li></ul><h2>Labs</h2><ul class="sizes big">${GROUPS.map((t) => `<li class="t-${t.id}"><span>${esc(t.name)}</span><b>${count(t.labs)} of ${t.labs.length}</b><span class="bar"><i data-w="${Math.round((count(t.labs) / t.labs.length) * 100)}"></i></span></li>`).join('')}</ul>
     <p class="actions"><button class="btn" id="exp" data-testid="progress-export-button">Export</button><label class="btn ghost">Import<input class="sr" type="file" id="imp" accept="application/json,.json" data-testid="progress-import-input"></label><button class="btn ghost" id="wipe" data-testid="progress-clear-button">Clear everything</button></p><p id="msg" role="status">${esc(msg)}</p></section>`;
   app.querySelectorAll('[data-w]').forEach((x) => { x.style.width = `${x.dataset.w}%`; });
   $('#exp').onclick = () => { const u = URL.createObjectURL(new Blob([serialize(store.data)], { type: 'application/json' })); const a = document.createElement('a'); a.href = u; a.download = 'drydock-progress.json'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); $('#msg').textContent = 'Exported to your downloads.'; };
-  $('#imp').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const d = f.size > LIMITS.bytes ? null : deserialize(await f.text().catch(() => ''), store.known); if (!d) { $('#msg').textContent = 'That is not a Drydock progress file. Nothing was changed.'; return; } store.replace(d); progress(`Imported. ${count(ALL)} labs are done.`); };
+  $('#imp').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const d = f.size > LIMITS.bytes ? null : deserialize(await f.text().catch(() => ''), store.known, store.lessons); if (!d) { $('#msg').textContent = 'That is not a Drydock progress file. Nothing was changed.'; return; } store.replace(d); progress(`Imported. ${Object.keys(d.lessons).length} lessons and ${count(ALL)} labs are done.`); };
   let sure = false;
   $('#wipe').onclick = (e) => { if (!sure) { sure = true; e.currentTarget.textContent = 'Click again to clear'; return; } store.replace(empty()); progress('Everything was cleared.'); };
 }
@@ -285,6 +306,7 @@ function route() {
   cleanup = null;
   const [, page, id] = location.hash.split('/');
   if (page === 'lab') labPage(id);
+  else if (page === 'learn' && lessonFor(id)) cleanup = lessonPage(app, id, { store, next: nextStep });
   else if (page === 'reference') reference();
   else if (page === 'progress') progress();
   else home();
