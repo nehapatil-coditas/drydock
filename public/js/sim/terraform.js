@@ -1,10 +1,14 @@
 // HCL parsing, plan and apply against a simulated AWS account, with real state semantics: drift, replace, import, moved.
+import { absent, box } from './guard.js';
 import { getopt } from './shell.js';
 import { CmdError } from './vfs.js';
 import { hash } from './util.js';
 
 const fail = (m, code = 1) => { const e = new CmdError(m, code); e.raw = true; throw e; };
-const tfErr = (title, detail = '') => fail(`Error: ${title}${detail ? `\n\n${detail}` : ''}`);
+const tfErr = (title, detail = '') => fail(box('Error', title, detail));
+const sim = (m) => fail(`simulator: ${m}`);
+const PICK = 'This command requires that the address references one specific instance.\nTo view the available instances, use "terraform state list". Please modify \nthe address to reference a specific instance.';
+const NO_STATE = 'No state file was found!\n\nState management commands require a state file. Run this command\nin a directory where Terraform has been run or use the -state flag\nto point the command to a specific state location.';
 const UNKNOWN = '(known after apply)';
 const eq = (a, b) => JSON.stringify(sort(a)) === JSON.stringify(sort(b));
 const sort = (v) => (Array.isArray(v) ? v.map(sort) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])])) : v);
@@ -89,9 +93,9 @@ export function parseHcl(src, file = 'main.tf') {
   return body(true);
 }
 
-function load(w, dir) {
+function load(w, dir, verb = 'plan') {
   const names = w.fs.list(dir).filter((n) => n.endsWith('.tf'));
-  if (!names.length) tfErr('No configuration files', `The directory ${dir} contains no Terraform configuration files.`);
+  if (!names.length) tfErr('No configuration files', verb === 'apply' || verb === 'destroy' ? 'Apply requires configuration to be present. Applying without a configuration\nwould mark everything for destruction, which is normally not what is desired.\nIf you would like to destroy everything, run \'terraform destroy\' instead.' : 'Plan requires configuration to be present. Planning without a configuration\nwould mark everything for destruction, which is normally not what is\ndesired. If you would like to destroy everything, run plan with the\n-destroy option. Otherwise, create a Terraform configuration file (.tf\nfile) and try again.');
   const cfg = { res: [], vars: {}, locals: {}, outputs: {}, moved: [], providers: [] };
   for (const n of names) {
     const b = parseHcl(w.fs.read(`${dir}/${n}`), n);
@@ -127,7 +131,7 @@ function evaluate(e, s) {
     case 'call': {
       const a = e.a.map((x) => evaluate(x, s));
       const fns = { toset: () => [...new Set(a[0])].sort(), length: () => (Array.isArray(a[0]) ? a[0].length : Object.keys(a[0]).length), upper: () => String(a[0]).toUpperCase(), lower: () => String(a[0]).toLowerCase(), merge: () => Object.assign({}, ...a), join: () => a[1].join(a[0]), tostring: () => String(a[0]), format: () => { let i = 1; return a[0].replace(/%[sd]/g, () => a[i++]); } };
-      return Object.hasOwn(fns, e.fn) ? fns[e.fn]() : tfErr('Call to unknown function', `There is no function named "${e.fn}" in this simulator.`);
+      return Object.hasOwn(fns, e.fn) ? fns[e.fn]() : sim(`the function ${e.fn}() is not simulated. Simulated here: ${Object.keys(fns).join(', ')}.`);
     }
     case 'ref': return resolve(e.path, s);
     default: return null;
@@ -191,7 +195,7 @@ function ordered(cfg) {
 }
 
 function check(r, attrs) {
-  const t = TYPES[r.type] ?? tfErr('Invalid resource type', `The provider hashicorp/aws in this simulator does not support resource type "${r.type}".\nSupported: ${Object.keys(TYPES).join(', ')}`);
+  const t = TYPES[r.type] ?? sim(`the resource type ${r.type} is not simulated. Simulated here: ${Object.keys(TYPES).join(', ')}.`);
   for (const n of t.need) if (!(n in attrs)) tfErr('Missing required argument', `  on ${r.file} line ${r.line}, in resource "${r.type}" "${r.name}":\nThe argument "${n}" is required, but no definition was found.`);
   for (const n of Object.keys(attrs)) if (![...t.need, ...t.force, ...t.opt].includes(n)) tfErr('Unsupported argument', `  on ${r.file} line ${r.line}, in resource "${r.type}" "${r.name}":\nAn argument named "${n}" is not expected here.`);
 }
@@ -207,7 +211,7 @@ function scope(w, dir, cfg, f, all) {
     else if (n in fromFile) vars[n] = evaluate(fromFile[n], { cfg, vars: {}, state: [] });
     else if (`TF_VAR_${n}` in w.env) vars[n] = w.env[`TF_VAR_${n}`];
     else if (a.default) vars[n] = evaluate(a.default, { cfg, vars: {}, state: [] });
-    else tfErr('No value for required variable', `The root module input variable "${n}" is not set, and has no default value. Use -var, terraform.tfvars or TF_VAR_${n}.`);
+    else tfErr('No value for required variable', `The root module input variable "${n}" is not set, and has no default value. Use a -var or -var-file\ncommand line argument to provide a value for this variable.`);
   }
   return vars;
 }
@@ -287,7 +291,7 @@ function make(w, type, attrs) {
   const h = hash(type + JSON.stringify(attrs) + w.id('cloud'));
   const id = typeof t.id === 'string' ? t.id + h.slice(0, 12) : t.id(attrs);
   const cid = type === 'aws_s3_bucket_versioning' ? `${id}/versioning` : id;
-  if (w.cloud[cid]) tfErr(`creating ${type} (${id}): already exists`, 'This object already exists in the account but is not in the state. Use terraform import to bring it under management.');
+  if (w.cloud[cid]) tfErr(`creating ${type} (${id}): already exists`, `  with ${a.addr}`);
   w.cloud[cid] = { type, attrs: structuredClone(attrs) };
   return { id: cid, computed: t.out(id, h) };
 }
@@ -340,10 +344,10 @@ export const terraform = {
     const { f, all, _ } = getopt(args.map((a) => (/^-[a-z]{2,}/.test(a) ? '-' + a : a)), 'var target');
     const [verb, ...r] = _;
     const T = (w.tf[dir] ??= { init: false, state: [] });
-    const ready = () => { if (!T.init) tfErr('Inconsistent dependency lock file', 'Provider hashicorp/aws is required but not installed. Run "terraform init" first.'); };
-    const unlocked = () => { if (T.lock) tfErr('Error acquiring the state lock', `Lock Info:\n  ID:        ${T.lock.id}\n  Operation: ${T.lock.op}\n  Who:       ${T.lock.who}\n  Created:   ${T.lock.created}\n\nTerraform acquires a state lock to protect the state from being written by multiple users at the same time.`); };
+    const ready = () => { if (!T.init) { load(w, dir, verb); if (verb === 'validate') tfErr('Missing required provider', "This configuration requires provider registry.terraform.io/hashicorp/aws,\nbut that provider isn't available. You may be able to install it\nautomatically by running:\n  terraform init"); tfErr('Inconsistent dependency lock file', 'The following dependency selections recorded in the lock file are\ninconsistent with the current configuration:\n  - provider registry.terraform.io/hashicorp/aws: required by this configuration but no version is selected\n\nTo make the initial dependency selections that will initialize the\ndependency lock file, run:\n  terraform init'); }; };
+    const unlocked = () => { if (T.lock) tfErr('Error acquiring the state lock', `Error message: resource temporarily unavailable\nLock Info:\n  ID:        ${T.lock.id}\n  Operation: ${T.lock.op}\n  Who:       ${T.lock.who}\n  Created:   ${T.lock.created}\n\nTerraform acquires a state lock to protect the state from being written\nby multiple users at the same time. Please resolve the issue above and try\nagain. For most commands, you can disable locking with the "-lock=false"\nflag, but this is not recommended.`); };
     switch (verb) {
-      case 'init': load(w, dir); T.init = true; w.fs.write(`${dir}/.terraform.lock.hcl`, 'provider "registry.terraform.io/hashicorp/aws" {\n  version = "5.80.0"\n}\n'); return 'Initializing the backend...\nInitializing provider plugins...\n- Installed hashicorp/aws v5.80.0\n\nTerraform has been successfully initialized!';
+      case 'init': if (!w.fs.list(dir).some((n) => n.endsWith('.tf'))) return 'Terraform initialized in an empty directory!\n\nThe directory has no Terraform configuration files. You may begin working\nwith Terraform immediately by creating Terraform configuration files.'; load(w, dir); T.init = true; w.fs.write(`${dir}/.terraform.lock.hcl`, 'provider "registry.terraform.io/hashicorp/aws" {\n  version = "5.80.0"\n}\n'); return 'Initializing the backend...\nInitializing provider plugins...\n- Installed hashicorp/aws v5.80.0\n\nTerraform has been successfully initialized!';
       case 'fmt': { const ch = []; for (const n of w.fs.list(dir).filter((x) => /\.tf(vars)?$/.test(x))) { const a = w.fs.read(`${dir}/${n}`); const b = fmtHcl(a); if (a !== b) { ch.push(n); if (!f.check) w.fs.write(`${dir}/${n}`, b); } } return { out: ch.join('\n'), code: f.check && ch.length ? 3 : 0 }; }
       case 'validate': { ready(); const cfg = load(w, dir); const s = { cfg, vars: Object.fromEntries(Object.entries(cfg.vars).map(([k, a]) => [k, a.default ? evaluate(a.default, { cfg, vars: {}, state: [] }) : UNKNOWN])), state: [] }; for (const r2 of ordered(cfg)) for (const i of instances(r2, s)) check(r2, bodyVal(r2.body, i.s)); for (const o of Object.values(cfg.outputs)) evaluate(o.value, s); return 'Success! The configuration is valid.'; }
       case 'plan': { ready(); unlocked(); const p = plan(w, dir, { f, all, destroy: f.destroy }); return { out: render(p), code: f['detailed-exitcode'] && p.actions.length ? 2 : 0 }; }
@@ -355,18 +359,19 @@ export const terraform = {
         if (!f['auto-approve']) { w.pending = ['terraform', ...args, '-auto-approve']; return `${render(p)}\nDo you want to perform these actions?\n  Only 'yes' will be accepted to approve. Type it at the next prompt.`; }
         return render(p) + '\n' + apply(w, dir, p);
       }
-      case 'output': { const o = T.outputs ?? {}; if (r[0]) return r[0] in o ? (f.raw ? { out: String(o[r[0]]) } : val(o[r[0]])) : tfErr(`Output "${r[0]}" not found`); return f.json ? JSON.stringify(o, null, 2) : Object.entries(o).map(([k, v]) => `${k} = ${val(v)}`).join('\n') || 'Warning: No outputs found'; }
-      case 'show': return T.state.map((x) => showRes(x)).join('\n') || 'The state file is empty. No resources are represented.';
+      case 'output': { const o = T.outputs ?? {}; if (!Object.keys(o).length && !f.json) return box('Warning', 'No outputs found', 'The state file either has no outputs defined, or all the defined outputs\nare empty. Please define an output in your configuration with the `output`\nkeyword and run `terraform refresh` for it to become available. If you are\nusing interpolation, please verify the interpolated value is not empty. You\ncan use the `terraform console` command to assist.'); if (r[0]) return r[0] in o ? (f.raw ? { out: String(o[r[0]]) } : val(o[r[0]])) : tfErr(`Output "${r[0]}" not found`, 'The output variable requested could not be found in the state\nfile. If you recently added this to your configuration, be\nsure to run `terraform apply`, since the state won\'t be updated\nwith new output variables until that command is run.'); return f.json ? JSON.stringify(o, null, 2) : Object.entries(o).map(([k, v]) => `${k} = ${val(v)}`).join('\n'); }
+      case 'show': return T.state.map((x) => showRes(x)).join('\n') || 'No state.';
       case 'refresh': return terraform.terraform({ w, args: ['apply', '-refresh-only', '-auto-approve'] });
       case 'state': {
         const [sv, a, b] = r;
+        if (!T.state.length && sv !== 'show' && !w.fs.exists(`${dir}/terraform.tfstate`)) fail(NO_STATE);
         if (sv === 'list') return T.state.map((x) => x.addr).sort().join('\n');
-        const x = T.state.find((y) => y.addr === a) ?? tfErr('Invalid target address', `No matching objects found for "${a ?? ''}". Run terraform state list to see valid addresses.`);
+        const x = T.state.find((y) => y.addr === a) ?? (sv === 'show' ? fail(`${/^[\w-]+\./.test(a) ? 'No instance found for the given address!' : `Error parsing instance address: ${a}`}\n\n${PICK}`) : tfErr('Invalid target address', 'No matching objects found. To view the available instances, use "terraform\nstate list". Please modify the address to reference a specific instance.'));
         if (sv === 'show') return showRes(x);
         unlocked();
         if (sv === 'rm') { T.state = T.state.filter((y) => y !== x); save(w, dir); return `Removed ${a}\nSuccessfully removed 1 resource instance(s).`; }
-        if (sv === 'mv') { if (T.state.some((y) => y.addr === b)) tfErr('Invalid target address', `Cannot move to ${b}: there is already a resource instance at that address.`); x.addr = b ?? tfErr('Missing destination address'); save(w, dir); return `Move "${a}" to "${b}"\nSuccessfully moved 1 object(s).`; }
-        return fail('terraform state: list, show, mv and rm are modelled');
+        if (sv === 'mv') { if (T.state.some((y) => y.addr === b)) tfErr('Invalid target address', `Cannot move to ${b}: there is already a resource instance at that address.`); x.addr = b; save(w, dir); return `Move "${a}" to "${b}"\nSuccessfully moved 1 object(s).`; }
+        return fail(absent(`terraform state ${sv}`));
       }
       case 'import': {
         ready(); unlocked();
@@ -376,15 +381,15 @@ export const terraform = {
         if (!cfg.res.some((x) => addr === `${x.type}.${x.name}` || addr?.startsWith(`${x.type}.${x.name}[`))) tfErr(`resource address "${addr}" does not exist in the configuration.`, `Before importing this resource, please create its configuration in the root module, for example:\n\nresource "${type}" "${addr?.split('.')[1] ?? 'name'}" {\n  # (resource arguments)\n}`);
         const real = w.cloud[id];
         if (!real || real.type !== type) tfErr('Cannot import non-existent remote object', `While attempting to import an existing object to "${addr}", the provider detected that no object exists with the id "${id}".`);
-        if (T.state.some((x) => x.addr === addr)) tfErr('Resource already managed by Terraform');
+        if (T.state.some((x) => x.addr === addr)) tfErr('Resource already managed by Terraform', `Terraform is already managing a remote object for ${addr}. To import to this\naddress you must first remove the existing object from the state.`);
         T.state.push({ addr, type, id, attrs: structuredClone(real.attrs), keys: Object.keys(real.attrs), computed: TYPES[type].out(id, hash(id)) });
         save(w, dir);
-        return `${addr}: Import prepared!\n\nImport successful!\n\nThe resources that were imported are shown above. Run terraform plan to compare them with your configuration.`;
+        return `${addr}: Import prepared!\n\nImport successful!\n\nThe resources that were imported are shown above. These resources are now in\nyour Terraform state and will henceforth be managed by Terraform.`;
       }
-      case 'force-unlock': { if (!T.lock) tfErr('Failed to unlock state', 'The state is not locked.'); if (r[0] !== T.lock.id) tfErr('Failed to unlock state', `Lock ID "${r[0] ?? ''}" does not match the existing lock.`); delete T.lock; return 'Terraform state has been successfully unlocked!'; }
-      case 'version': return 'Terraform v1.10.0 (simulated)';
+      case 'force-unlock': { if (!T.lock) tfErr('Failed to unlock state', 'The state is not locked.'); if (r[0] !== T.lock.id) tfErr('Failed to unlock state', `lock ID "${r[0]}" does not match existing lock ID "${T.lock.id}"`); delete T.lock; return 'Terraform state has been successfully unlocked!'; }
+      case 'version': return 'Terraform v1.14.4 (simulated)';
       case 'workspace': return '* default';
-      default: return 'Modelled here: init fmt validate plan apply destroy output show state import force-unlock refresh';
+      default: return fail(absent(`terraform ${verb}`));
     }
   },
 };

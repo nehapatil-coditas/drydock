@@ -203,8 +203,6 @@ async function homePage() {
   const incs = async () => (await p.$$('.incs li')).length;
   assert.equal(await seen(), 'start');
   assert.equal(await incs(), 3);
-  await p.click(T('home-all-incidents-button'));
-  assert.equal(await incs(), ALL.filter((l) => l.id.startsWith('inc-')).length);
   await p.click(T('topic-aws'));
   assert.equal(await seen(), 'start aws');
   await p.click(T('level-advanced'));
@@ -220,6 +218,32 @@ async function homePage() {
   for (const s of await p.$$('.topic:not([open]) summary')) await s.click();
   assert.equal((await p.$$('.topic .labs a[href^="#/lab/"]')).length, ALL.filter((l) => !l.id.startsWith('inc-')).length, 'every lab can be found');
   for (const x of SCENES) assert.ok(await p.$(T(`topic-how-${x.id}`)), x.id);
+}
+
+// The incidents have a page of their own, one click away from everywhere.
+async function incidentsTab() {
+  const list = ALL.filter((l) => l.id.startsWith('inc-'));
+  const p = await open(1366, 820);
+  await go(p, '#/progress');
+  await p.click(T('nav-incidents-link'));
+  await p.waitForSelector('.whole .incs');
+  assert.equal(await p.$$eval('.incs li', (a) => a.length), list.length);
+  assert.equal(await p.$eval('nav [aria-current]', (e) => e.textContent), 'Incidents');
+  await p.screenshot({ path: join(shots, 'incidents.png'), fullPage: true });
+  await p.click(T('level-advanced'));
+  assert.equal(await p.$$eval('.incs li', (a) => a.length), list.filter((l) => l.level === 'advanced').length);
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.level), 'advanced', 'the focus stays on the filter');
+  await p.click('.incs a');
+  await p.waitForSelector('.term, .terminal, [data-testid^="terminal"]');
+  await p.goBack();
+  await p.waitForSelector('.whole .incs');
+  await go(p, '');
+  await p.click(T('home-all-incidents-link'));
+  await p.waitForSelector('.whole .incs');
+  const q = await open(360, 760);
+  await go(q, '#/incidents');
+  assert.ok((await overflow(q)) <= 0, 'incidents scroll sideways');
+  await q.screenshot({ path: join(shots, 'incidents-phone.png') });
 }
 
 // The first visit on a phone: from the home page into the first lessons by touch.
@@ -243,7 +267,7 @@ async function firstVisit() {
 
 async function layouts(width, height, scheme) {
   const p = await open(width, height, scheme);
-  for (const [name, h] of [['home', ''], ['labv', '#/lab/k8s-service'], ['lesson', '#/learn/docker-run'], ['aws', '#/lab/aws-vpc'], ['kit', '#/learn/aws-vpc'], ['how', '#/how'], ['ref', '#/reference'], ['prog', '#/progress']]) {
+  for (const [name, h] of [['home', ''], ['labv', '#/lab/k8s-service'], ['lesson', '#/learn/docker-run'], ['aws', '#/lab/aws-vpc'], ['kit', '#/learn/aws-vpc'], ['how', '#/how'], ['ref', '#/reference'], ['prog', '#/progress'], ['incidents', '#/incidents']]) {
     await go(p, h);
     assert.ok((await overflow(p)) <= 0, `${name} scrolls sideways at ${width}px`);
     await p.screenshot({ path: join(shots, `${name}-${width}-${scheme}.png`), fullPage: ['home', 'kit'].includes(name) });
@@ -392,7 +416,7 @@ async function flooded() {
   }
 }
 
-const all = { lessons1: lessons(0), lessons2: lessons(1), simulations, simsPhone1: simulationsPhone(0), simsPhone2: simulationsPhone(1), simsPhone3: simulationsPhone(2), everyLab, homePage, firstVisit, motionAndSound, touch, loadAndTraffic, reducedMotion, shop, flooded, solveByTyping, incident, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
+const all = { lessons1: lessons(0), lessons2: lessons(1), simulations, simsPhone1: simulationsPhone(0), simsPhone2: simulationsPhone(1), simsPhone3: simulationsPhone(2), everyLab, homePage, incidentsTab, firstVisit, motionAndSound, touch, loadAndTraffic, reducedMotion, shop, flooded, solveByTyping, incident, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
 // Names after the command run only those parts.
 const names = process.argv.slice(2);
 const jobs = Object.fromEntries(Object.entries(all).filter(([n]) => !names.length || names.includes(n)));

@@ -1,4 +1,5 @@
 // An API server of plain objects and a reconcile loop that behaves like the Deployment, ReplicaSet and Service controllers.
+import { absent } from './guard.js';
 import * as yaml from '../../vendor/js-yaml.mjs';
 import { getopt } from './shell.js';
 import { CmdError } from './vfs.js';
@@ -405,12 +406,6 @@ function describe(w, kind, o) {
   return yaml.dump(clean(o));
 }
 
-const EXAMPLES = {
-  describe: 'kubectl describe pod NAME',
-  exec: 'kubectl exec -it POD -- sh', run: 'kubectl run NAME --image=IMAGE', logs: 'kubectl logs POD', top: 'kubectl top pods', 'port-forward': 'kubectl port-forward svc/NAME 8080:80',
-  cordon: 'kubectl cordon NODE', uncordon: 'kubectl uncordon NODE', drain: 'kubectl drain NODE', set: 'kubectl set image deploy/NAME CONTAINER=IMAGE', expose: 'kubectl expose deploy NAME --port=80',
-  edit: 'kubectl edit deploy NAME', patch: "kubectl patch deploy NAME -p '{...}'", label: 'kubectl label pod NAME key=value', taint: 'kubectl taint nodes NODE key=value:NoSchedule', create: 'kubectl create -f FILE', delete: 'kubectl delete pod NAME',
-};
 const splitRef = (args) => (args[0]?.includes('/') ? args.flatMap((a) => a.split('/')).slice(0, 2).concat(args.slice(1)) : args);
 
 function podFor(w, ns, ref) {
@@ -433,11 +428,12 @@ function template(name, image, port, replicas = 1) {
   return { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name, labels: { app: name } }, spec: { replicas, selector: { matchLabels: { app: name } }, template: { metadata: { labels: { app: name } }, spec: { containers: [{ name: image.split('/').pop().split(':')[0], image, ...(port ? { ports: [{ containerPort: port }] } : {}) }] } } } };
 }
 
+const NO_NAME = 'error: resource(s) were provided, but no name was specified';
 const V = 'n namespace o output l selector f filename c container replicas image port target-port type name tail to-revision from-literal from-file limits requests p patch cause timeout local';
 export const k8s = {
   k: (c) => k8s.kubectl(c),
   kubectl({ w, args, stdin }) {
-    const k = w.k8s ?? fail('The connection to the server localhost:8080 was refused. This lab has no Kubernetes cluster.');
+    const k = w.k8s ?? fail('The connection to the server localhost:8080 was refused - did you specify the right host or port?');
     const dd = args.indexOf('--');
     const tail = dd >= 0 ? args.slice(dd + 1) : [];
     const { f, all, _ } = getopt(dd >= 0 ? args.slice(0, dd) : args, V);
@@ -445,7 +441,7 @@ export const k8s = {
     const [verb, ...r] = _;
     const out = f.o ?? f.output;
     if (!k.namespaces.includes(ns)) { if (verb === 'get') return { err: `No resources found in ${ns} namespace.` }; fail(`Error from server (NotFound): namespaces "${ns}" not found`); }
-    const files = () => (all.f ?? all.filename ?? fail('error: must specify one of -f')).flatMap((x) => {
+    const files = () => (all.f ?? all.filename ?? fail('error: must specify one of -f and -k')).flatMap((x) => {
       if (x === '-') return loadYaml(stdin ?? '');
       const p = w.path(x);
       if (w.fs.isDir(p)) return w.fs.list(p).filter((n) => /\.ya?ml$/.test(n)).flatMap((n) => loadYaml(w.fs.read(`${p}/${n}`)));
@@ -457,17 +453,15 @@ export const k8s = {
       if (o.kind !== 'Namespace' && get(k, o.kind, ns, o.metadata.name)) fail(`Error from server (AlreadyExists): ${plural(o.kind)} "${o.metadata.name}" already exists`);
       return applyObj(w, o, ns);
     };
-    const least = { describe: 1, exec: 1, run: 1, logs: 1, top: 1, 'port-forward': 1, cordon: 1, uncordon: 1, drain: 1, set: 2, expose: 2, edit: 2, patch: 2, label: 2, taint: 3, ...(all.f || all.filename ? {} : { create: 1, delete: 1 }) }[verb] ?? 0;
-    if ((verb === 'exec' || verb === 'port-forward' ? r : splitRef(r)).length < least && !(verb === 'logs' && (f.l || f.selector))) fail(`error: kubectl ${verb} is missing an argument. Example: ${EXAMPLES[verb]}`);
     switch (verb) {
       case undefined: case 'help': return 'Modelled here: get describe logs apply create delete scale rollout set expose exec run edit patch label cordon uncordon drain top port-forward autoscale config explain';
-      case 'version': return 'Client Version: v1.31.2 (simulated)\nServer Version: v1.31.2';
+      case 'version': return 'Client Version: v1.36.1 (simulated)\nServer Version: v1.36.1';
       case 'cluster-info': return 'Kubernetes control plane is running at https://drydock-cluster:6443';
-      case 'config': if (r[0] === 'set-context') { k.ns = ns; return 'Context "drydock" modified.'; } return r[0] === 'current-context' ? 'drydock' : yaml.dump({ 'current-context': 'drydock', namespace: k.ns });
-      case 'explain': return EXPLAIN[(r[0] ?? '').toLowerCase()] ?? `Try one of: ${Object.keys(EXPLAIN).join(', ')}`;
+      case 'config': if (r[0] === 'use-context' && r[1] !== 'drydock') fail(r[1] ? `error: no context exists with the name: "${r[1]}"` : 'error: context not provided'); if (r[0] === 'use-context') return 'Switched to context "drydock".'; if (!['set-context', 'current-context', 'view'].includes(r[0])) fail(absent(`kubectl config ${r[0]}`)); if (r[0] === 'set-context') { k.ns = ns; return 'Context "drydock" modified.'; } return r[0] === 'current-context' ? 'drydock' : yaml.dump({ 'current-context': 'drydock', namespace: k.ns });
+      case 'explain': return EXPLAIN[(r[0] ?? '').toLowerCase()] ?? fail(KINDS[Object.keys(KINDS).find((k) => KINDS[k].includes((r[0] ?? '').toLowerCase().split('.')[0]))] ? `simulator: kubectl explain is only simulated for: ${Object.keys(EXPLAIN).join(', ')}` : `error: the server doesn't have a resource type "${r[0]}"`);
       case 'get': {
         const ref = splitRef(r);
-        if (!ref.length) fail('You must specify the type of resource to get, for example: kubectl get pods');
+        if (!ref.length) fail('error: Required resource not specified.');
         const scope = f.A || f['all-namespaces'] ? null : ns;
         const kinds = ref[0] === 'all' ? ['Pod', 'Service', 'Deployment', 'ReplicaSet'] : ref[0].split(',').map(kindOf);
         const parts = [];
@@ -496,9 +490,9 @@ export const k8s = {
       case 'describe': { const [kd, ...names] = splitRef(r); const kind = kindOf(kd); return items(w, kind, ns, null, f.l ?? f.selector).filter((o) => !names.length || names.some((n) => (o.metadata?.name ?? o.name).startsWith(n))).map((o) => describe(w, kind, o)).join('\n\n') || fail(`Error from server (NotFound): ${plural(kind)} "${names[0] ?? ''}" not found`); }
       case 'logs': {
         const sel = f.l ?? f.selector;
-        const ps = sel ? items(w, 'Pod', ns, null, sel) : [podFor(w, ns, r[0] ?? fail('error: expected a pod name, for example: kubectl logs deploy/web'))];
+        const ps = sel ? items(w, 'Pod', ns, null, sel) : [podFor(w, ns, r[0] ?? fail("error: expected 'logs [-f] [-p] (POD | TYPE/NAME) [-c CONTAINER]'."))];
         const lines = ps.flatMap((p) => {
-          if (p.status === 'Pending' || /Image|Config|Creating/.test(p.status)) fail(`Error from server (BadRequest): container "${p.spec.containers[0].name}" in pod "${p.name}" is waiting to start: ${p.status}`);
+          if (p.status === 'Pending' || /Image|Config|Creating/.test(p.status)) fail(`Error from server (BadRequest): container "${p.spec.containers[0].name}" in pod "${p.name}" is waiting to start: ${{ ImagePullBackOff: 'trying and failing to pull image', ErrImagePull: 'image can\'t be pulled' }[p.status] ?? p.status}`);
           if ((f.previous || (f.p && f.p !== undefined)) && !p.restarts) fail(`Error from server (BadRequest): previous terminated container in pod "${p.name}" not found`);
           return p.logs ?? [];
         });
@@ -520,10 +514,10 @@ export const k8s = {
           for (const l of all['from-file'] ?? []) { const [a, b] = l.includes('=') ? l.split('=') : [l.split('/').pop(), l]; data[a] = w.fs.read(w.path(b)); }
           return create({ apiVersion: 'v1', kind, metadata: { name }, data: kind === 'Secret' ? Object.fromEntries(Object.entries(data).map(([a, b]) => [a, btoa(b)])) : data });
         }
-        return fail(`kubectl create ${kd}: write a manifest and use kubectl apply -f instead`);
+        return fail(absent(`kubectl create ${kd}`));
       }
       case 'delete': {
-        const refs = f.f || f.filename ? files().map((o) => [o.kind, o.metadata.name]) : (() => { const [kd, ...n] = splitRef(r); const kind = kindOf(kd); return (n.length ? n : f.all || f.l || f.selector ? items(w, kind, ns, null, f.l ?? f.selector).map((o) => o.metadata?.name ?? o.name) : fail('error: resource(s) were provided, but no name was specified')).map((x) => [kind, x]); })();
+        const refs = f.f || f.filename ? files().map((o) => [o.kind, o.metadata.name]) : (() => { const [kd, ...n] = splitRef(r); const kind = kindOf(kd); return (n.length ? n : f.all || f.l || f.selector ? items(w, kind, ns, null, f.l ?? f.selector).map((o) => o.metadata?.name ?? o.name) : fail(NO_NAME)).map((x) => [kind, x]); })();
         return refs.map(([kind, name]) => {
           items(w, kind, ns, name);
           if (kind === 'Pod') k.pods = k.pods.filter((p) => !(p.ns === ns && p.name === name));
@@ -532,11 +526,11 @@ export const k8s = {
           return `${short(kind)} "${name}" deleted`;
         }).join('\n');
       }
-      case 'scale': { const [, name] = splitRef(r); const d = items(w, 'Deployment', ns, name ?? r[0])[0]; if (f.replicas == null) fail('error: --replicas is required'); d.spec.replicas = Number(f.replicas); return `deployment.apps/${d.metadata.name} scaled`; }
+      case 'scale': { const [, name] = splitRef(r); const d = items(w, 'Deployment', ns, name ?? fail(NO_NAME))[0]; d.spec.replicas = Number(f.replicas); return `deployment.apps/${d.metadata.name} scaled`; }
       case 'rollout': {
         const [act, ...x] = r;
         const [, name] = splitRef(x);
-        const d = items(w, 'Deployment', ns, name ?? fail('error: name a deployment, for example deploy/web'))[0];
+        const d = items(w, 'Deployment', ns, name ?? fail(NO_NAME))[0];
         const s = readyOf(k, d);
         if (act === 'status') return s.updated >= d.spec.replicas && s.ready >= d.spec.replicas ? `deployment "${name}" successfully rolled out` : { err: `Waiting for deployment "${name}" rollout to finish: ${s.updated} out of ${d.spec.replicas} new replicas have been updated...\nerror: deployment "${name}" exceeded its progress deadline`, code: 1 };
         if (act === 'history') return table([['REVISION', 'IMAGE'], ...d.status.sets.slice().sort((a, b) => a.rev - b.rev).map((y) => [y.rev, y.template.spec.containers[0].image])]);
@@ -547,21 +541,23 @@ export const k8s = {
       }
       case 'set': {
         const [what, ...x] = r;
-        if (!x[0]?.includes('/') && x.length < 2) fail(`error: kubectl set needs a resource and a name. Example: ${EXAMPLES.set}`);
+        if (!x[0]?.includes('/') && x.length < 2) fail(NO_NAME);
         const ref = x[0].includes('/') ? x.shift() : `${x.shift()}/${x.shift()}`;
+        if (!x.length && what !== 'resources') fail(what === 'image' ? 'error: at least one image update is required' : 'error: at least one environment variable must be provided');
+        if (what === 'resources' && !f.limits && !f.requests) fail('error: you must specify an update to requests or limits (in the form of --requests/--limits)');
         const name = editDeploy(w, ns, ref, (cs) => {
           if (what === 'image') for (const kv of x) { const [c, img] = [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]; const hit = cs.filter((y) => c === '*' || y.name === c); if (!hit.length) fail(`error: unable to find container named "${c}"`); hit.forEach((y) => { y.image = img; }); }
           else if (what === 'env') for (const kv of x) { cs[0].env = (cs[0].env ?? []).filter((e) => e.name !== kv.replace(/-$/, '').split('=')[0]); if (kv.includes('=')) cs[0].env.push({ name: kv.slice(0, kv.indexOf('=')), value: kv.slice(kv.indexOf('=') + 1) }); }
           else if (what === 'resources') { const p = (s) => Object.fromEntries(s.split(',').map((y) => y.split('='))); const res = structuredClone(cs[0].resources ?? {}); if (f.limits) res.limits = { ...res.limits, ...p(f.limits) }; if (f.requests) res.requests = { ...res.requests, ...p(f.requests) }; if (res.requests?.memory && res.limits?.memory && memMi(res.requests.memory) > memMi(res.limits.memory)) fail('The Deployment is invalid: resources.requests: must be less than or equal to memory limit'); cs[0].resources = res; }
-          else fail(`error: kubectl set ${what} is not modelled`);
+          else fail(absent(`kubectl set ${what}`));
         });
         return `deployment.apps/${name} ${what === 'env' ? 'env' : what === 'image' ? 'image' : 'resource requirements'} updated`;
       }
-      case 'expose': { const [, name] = splitRef(r); const d = items(w, 'Deployment', ns, name)[0]; const port = Number(f.port ?? d.spec.template.spec.containers[0].ports?.[0]?.containerPort) || fail('error: couldn\'t find port via --port flag or introspection'); const p = { port, targetPort: Number(f['target-port']) || port }; if (f.type === 'NodePort') p.nodePort = 30000 + (port % 2768); return create({ apiVersion: 'v1', kind: 'Service', metadata: { name: f.name ?? name }, spec: { ...(f.type ? { type: f.type } : {}), selector: d.spec.selector.matchLabels, ports: [p] } }); }
+      case 'expose': { const [, name] = splitRef(r); const d = items(w, 'Deployment', ns, name ?? fail(NO_NAME))[0]; const port = Number(f.port ?? d.spec.template.spec.containers[0].ports?.[0]?.containerPort) || fail('error: couldn\'t find port via --port flag or introspection'); const p = { port, targetPort: Number(f['target-port']) || port }; if (f.type === 'NodePort') p.nodePort = 30000 + (port % 2768); return create({ apiVersion: 'v1', kind: 'Service', metadata: { name: f.name ?? name }, spec: { ...(f.type ? { type: f.type } : {}), selector: d.spec.selector.matchLabels, ports: [p] } }); }
       case 'exec': {
         const cmd = tail.length ? tail : r.slice(1);
         const p = podFor(w, ns, r[0]);
-        if (!/Running/.test(p.status)) fail(`error: cannot exec into a container in a ${p.status} pod; current state is not running`);
+        if (!/Running/.test(p.status)) fail(`error: Internal error occurred: unable to upgrade connection: container not found ("${p.spec.containers[0].name}")`);
         return podExec(w, p, cmd, ['kubectl', 'exec', '-n', ns, p.name, '--']);
       }
       case 'run': {
@@ -572,7 +568,7 @@ export const k8s = {
         return applyObj(w, { apiVersion: 'v1', kind: 'Pod', metadata: { name, labels: { run: name, ...labels } }, spec: { containers: [{ name, image: f.image ?? fail('error: required flag(s) "image" not set'), ...(cmd.length ? { command: cmd } : {}) }] } }, ns);
       }
       case 'edit': { const [kd, name] = splitRef(r); const o = items(w, kindOf(kd), ns, name)[0]; const p = `/tmp/kubectl-edit-${name}.yaml`; w.fs.nodes[p] = { t: 'f', m: 0o600, o: w.user, c: yaml.dump(clean(o), { noRefs: true }) }; w.edit = { path: p, after: `kubectl apply -f ${p}` }; return `Opening ${kd}/${name}. Saving applies it to the cluster.`; }
-      case 'patch': { const [kd, name] = splitRef(r); const o = items(w, kindOf(kd), ns, name)[0]; const p = loadYaml(f.p ?? f.patch ?? fail('error: must specify --patch'))[0]; const n = structuredClone(o); mergePatch(n, p); applyObj(w, n, ns); return `${short(o.kind)}/${name} patched`; }
+      case 'patch': { const [kd, name] = splitRef(r); const o = items(w, kindOf(kd), ns, name)[0]; const p = loadYaml(f.p ?? f.patch ?? fail('error: must specify --patch or --patch-file containing the contents of the patch'))[0]; const n = structuredClone(o); mergePatch(n, p); applyObj(w, n, ns); return `${short(o.kind)}/${name} patched`; }
       case 'label': { const [kd, name, ...kv] = splitRef(r); const kind = kindOf(kd); const o = kind === 'Node' ? k.nodes.find((n) => n.name === name) : items(w, kind, ns, name)[0]; const l = kind === 'Pod' || kind === 'Node' ? o.labels : (o.metadata.labels ??= {}); for (const x of kv) { if (x.endsWith('-')) { delete l[x.slice(0, -1)]; continue; } const [a, b] = x.split('='); if (a in l && l[a] !== b && !f.overwrite) fail(`error: '${a}' already has a value (${l[a]}), and --overwrite is false`); l[a] = b; } return `${short(kind)}/${name} labeled`; }
       case 'cordon': case 'uncordon': case 'drain': {
         const n = k.nodes.find((x) => x.name === r[0].replace('node/', '')) ?? fail(`Error from server (NotFound): nodes "${r[0]}" not found`);
@@ -580,17 +576,17 @@ export const k8s = {
         if (verb === 'drain') k.pods = k.pods.filter((p) => p.node !== n.name);
         return `node/${n.name} ${verb === 'uncordon' ? 'uncordoned' : verb === 'drain' ? 'drained' : 'cordoned'}`;
       }
-      case 'taint': { const n = k.nodes.find((x) => x.name === r[1]) ?? fail('Error from server (NotFound): node not found'); if (r[2].endsWith('-')) delete n.taint; else { const m = /^([^=:]+)=?([^:]*):/.exec(r[2]) ?? fail(`error: invalid taint spec: ${r[2]}`); n.taint = { key: m[1], value: m[2] }; } return `node/${n.name} modified`; }
+      case 'taint': { const n = k.nodes.find((x) => x.name === r[1]) ?? fail(`Error from server (NotFound): nodes "${r[1]}" not found`); if (r[2].endsWith('-')) delete n.taint; else { const m = /^([^=:]+)=?([^:]*):/.exec(r[2]) ?? fail(`error: invalid taint spec: ${r[2]}`); n.taint = { key: m[1], value: m[2] }; } return `node/${n.name} modified`; }
       case 'top': { if (kindOf(r[0]) === 'Node') return table([['NAME', 'CPU(cores)', 'MEMORY(bytes)'], ...k.nodes.map((n) => [n.name, `${Math.round(usage(k, n.name).cpu * 0.6 + 80)}m`, `${Math.round(usage(k, n.name).mem * 0.7 + 420)}Mi`])]); return table([['NAME', 'CPU(cores)', 'MEMORY(bytes)'], ...k.pods.filter((p) => p.ns === ns && p.status === 'Running').map((p) => [p.name, '12m', `${w.apps[p.spec.containers[0].image]?.mem ?? 24}Mi`])]); }
-      case 'port-forward': { const [kd, name] = r[0].includes('/') ? r[0].split('/') : ['pod', r[0]]; let kind = kindOf(kd); let nm = name; if (kind === 'Deployment') { kind = 'Pod'; nm = podFor(w, ns, r[0]).name; } else items(w, kind, ns, name); const [a, b] = (r[1] ?? fail('error: TYPE/NAME and list of ports are required')).split(':').map(Number); k.forwards = k.forwards.filter((x) => x.local !== a); k.forwards.push({ local: a, remote: b ?? a, kind, name: nm, ns }); return `Forwarding from 127.0.0.1:${a} -> ${b ?? a}\n(Running in the background here. A real terminal would stay attached.)`; }
-      default: return fail(`error: unknown command "${verb}" for "kubectl", or it is not modelled here. See kubectl help.`);
+      case 'port-forward': { const [kd, name] = r[0].includes('/') ? r[0].split('/') : ['pod', r[0]]; let kind = kindOf(kd); let nm = name; if (kind === 'Deployment') { kind = 'Pod'; nm = podFor(w, ns, r[0]).name; } else items(w, kind, ns, name); const [a, b] = (r[1] ?? fail('error: TYPE/NAME and list of ports are required')).split(':').map(Number); k.forwards = k.forwards.filter((x) => x.local !== a); k.forwards.push({ local: a, remote: b ?? a, kind, name: nm, ns }); return `Forwarding from 127.0.0.1:${a} -> ${b ?? a}\nsimulator: this keeps running. The real command keeps your terminal busy until you press Ctrl+C.`; }
+      default: return fail(absent(`kubectl ${verb}`));
     }
   },
 };
 
 function podExec(w, p, cmd, nestArgv) {
   if (/^(\/bin\/)?(sh|bash)$/.test(cmd[0] ?? '') && cmd.length === 1) {
-    if (!nestArgv) fail('Interactive throwaway pods are not modelled. Pass a command after --.');
+    if (!nestArgv) fail('simulator: a shell in a throwaway pod is real, but this site does not simulate it. Give one command after --.');
     w.nest = { argv: nestArgv, label: p.name };
     return `You are now inside ${p.name}. Type exit to leave.`;
   }

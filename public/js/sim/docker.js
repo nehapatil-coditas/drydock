@@ -1,32 +1,34 @@
 // Images with cached layers, multi-stage builds, containers, networks, volumes and Compose.
 import * as yaml from '../../vendor/js-yaml.mjs';
 import { getopt, splitArgs } from './shell.js';
+import { absent } from './guard.js';
 import { CmdError, globToRe, resolvePath } from './vfs.js';
 import { hash, table, human } from './util.js';
 import { HUB, NGINX_ROOT, builtin, evalApp } from './apps.js';
 
-const fail = (m, code = 1) => { const e = new CmdError(m, code); e.raw = true; throw e; };
+const fail = (m, code = 1, before = '') => { if (before) m = `${before}\n${m}`; const e = new CmdError(m, code); e.raw = true; throw e; };
 const NAMES = ['brave_hopper', 'calm_turing', 'eager_lovelace', 'keen_ritchie', 'nifty_noether', 'quiet_curie', 'swift_dijkstra', 'wise_knuth'];
 const fullRef = (s) => (/:[^/]+$/.test(s) ? s : `${s}:latest`);
 
 const findImage = (w, ref) => w.docker.images.find((i) => i.ref === fullRef(ref) || (ref.length >= 4 && i.id.startsWith(ref)));
 
-function pull(w, ref) {
+const RUN_HELP = "\n\nRun 'docker run --help' for more information";
+// from is what docker run already printed before it started the download.
+function pull(w, ref, from = '') {
   const r = fullRef(ref);
   const remote = w.docker.registry[r];
   if (remote) { const i = { ...structuredClone(remote), ref: r }; w.docker.images = w.docker.images.filter((x) => x.ref !== r); w.docker.images.push(i); return i; }
   const hub = HUB[r];
-  if (!hub) fail(`Error response from daemon: manifest for ${r} not found: manifest unknown`);
+  if (!hub) fail(`${from ? 'docker: ' : ''}Error response from daemon: ${Object.keys(HUB).some((k) => k.split(':')[0] === r.replace(/:[^/:]*$/, '')) ? `manifest for ${r} not found: manifest unknown: manifest unknown` : `pull access denied for ${r.replace(/:[^/:]*$/, '')}, repository does not exist or may require 'docker login': denied: requested access to the resource is denied`}${from ? RUN_HELP : ''}`, from ? 125 : 1, from);
   const b = hub.app && builtin(hub.app);
   const img = { ref: r, id: hash('hub' + r).slice(0, 12), size: hub.size, app: hub.app, files: { ...(b?.files ?? {}) }, config: { cmd: b?.cmd ?? ['sh'], env: {}, workdir: '/', user: '', expose: b ? [b.port] : [] }, history: [{ by: `base ${r}`, size: hub.size }] };
   w.docker.images.push(img);
   return img;
 }
 
-const need = (w, ref, notes) => findImage(w, ref) ?? (notes?.push(`Unable to find image '${fullRef(ref)}' locally\nPulling from library/${ref.split(':')[0]}\nStatus: Downloaded newer image for ${fullRef(ref)}`), pull(w, ref));
+const need = (w, ref, notes) => findImage(w, ref) ?? (notes?.push(`Unable to find image '${fullRef(ref)}' locally\nPulling from library/${ref.split(':')[0]}\nStatus: Downloaded newer image for ${fullRef(ref)}`), pull(w, ref, notes && `Unable to find image '${fullRef(ref)}' locally`));
 
 function con(w, name) {
-  if (name == null) fail('This docker command requires a container name. See docker ps -a.');
   return w.docker.containers.find((c) => c.name === name || (name?.length >= 3 && c.id.startsWith(name))) ?? fail(`Error response from daemon: No such container: ${name}`);
 }
 
@@ -68,7 +70,7 @@ const sizeOf = (o) => Object.values(o).reduce((n, f) => n + (f.s ?? f.c?.length 
 
 export function build(w, { dir, file = 'Dockerfile', tag, args = {}, noCache, target }) {
   const src = w.fs.get(resolvePath(file, dir));
-  if (!src) fail(`ERROR: failed to solve: failed to read dockerfile: open ${file}: no such file or directory`);
+  if (!src) fail(`ERROR: failed to build: failed to solve: failed to read dockerfile: open ${file}: no such file or directory`);
   const ins = parseDockerfile(src.c);
   if (ins.find((i) => i.op !== 'ARG')?.op !== 'FROM') fail('ERROR: failed to solve: no build stage in current context. The first instruction must be FROM.');
   const ctx = context(w, dir, file);
@@ -204,12 +206,12 @@ function start(w, c) {
 export function createContainer(w, img, o) {
   const id = w.id(o.name ?? img.ref, 12);
   const c = { id, name: o.name ?? NAMES[w.docker.containers.length % NAMES.length], image: img.ref, imageId: img.id, app: img.app, files: Object.fromEntries(Object.entries(img.files).map(([k, v]) => [k, typeof v === 'string' ? v : v.c])), env: { ...img.config.env, ...o.env }, cmd: o.cmd?.length ? o.cmd : [...(img.config.entrypoint ?? []), ...(img.config.cmd ?? [])], workdir: img.config.workdir, user: o.user ?? img.config.user, ports: o.ports ?? [], mounts: o.mounts ?? [], nets: o.nets ?? ['bridge'], aliases: o.aliases, restart: o.restart, mem: o.mem, cpus: o.cpus, readonly: o.readonly, project: o.project, service: o.service, logs: [], status: 'created', code: null };
-  if (w.docker.containers.some((x) => x.name === c.name)) fail(`docker: Error response from daemon: Conflict. The container name "/${c.name}" is already in use. Remove or rename that container first.`, 125);
+  if (w.docker.containers.some((x) => x.name === c.name)) fail(`docker: Error response from daemon: Conflict. The container name "/${c.name}" is already in use by container "${w.docker.containers.find((x) => x.name === c.name).id}". You have to remove (or rename) that container to be able to reuse that name.${RUN_HELP}`, 125);
   for (const p of c.ports) {
     const other = w.docker.containers.find((x) => x.status === 'running' && x.ports.some((q) => q.h === p.h));
-    if (other) fail(`docker: Error response from daemon: driver failed programming external connectivity: Bind for 0.0.0.0:${p.h} failed: port is already allocated.`, 125);
+    if (other) fail(`docker: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint ${c.name} (${id}): Bind for 0.0.0.0:${p.h} failed: port is already allocated${RUN_HELP}`, 125);
   }
-  for (const n of c.nets) if (!w.docker.networks[n]) fail(`docker: Error response from daemon: network ${n} not found.`, 125);
+  for (const n of c.nets) if (!w.docker.networks[n]) fail(`docker: Error response from daemon: failed to set up container networking: network ${n} not found${RUN_HELP}`, 125);
   for (const m of c.mounts) if (m.type === 'volume') {
     if (!w.docker.volumes[m.src]) w.docker.volumes[m.src] = { files: Object.fromEntries(Object.entries(c.files).filter(([p]) => p.startsWith(m.dst + '/')).map(([p, v]) => [p.slice(m.dst.length), v])) };
   }
@@ -249,7 +251,7 @@ export function dockerHttp(w, req, origin) {
     const self = w.docker.containers.find((x) => x.id === origin.id);
     c = lookup(w, self, req.host);
     if (!c) return { err: `Could not resolve host: ${req.host}`, exit: 6 };
-    if (c.appPort !== port || (c.loopback && c !== self)) return { err: `Failed to connect to ${req.host} port ${port}: Connection refused`, exit: 7 };
+    if (c.appPort !== port || (c.loopback && c !== self)) return { err: `Failed to connect to ${req.host} port ${port} after 0 ms: Connection refused`, exit: 7 };
   } else {
     if (!local || origin.kind) return null;
     c = w.docker.containers.find((x) => x.status === 'running' && x.ports.some((p) => p.h === req.port));
@@ -262,7 +264,7 @@ export function dockerHttp(w, req, origin) {
   return { code: 200, body: req.path.startsWith('/health') ? 'ok\n' : c.body };
 }
 
-const parsePort = (s) => { const m = /^(?:[\d.]+:)?(\d+):(\d+)(?:\/tcp)?$/.exec(String(s)) ?? fail(`docker: invalid containerPort: ${s}`, 125); return { h: Number(m[1]), c: Number(m[2]) }; };
+const parsePort = (s) => { const m = /^(?:[\d.]+:)?(\d+):(\d+)(?:\/tcp)?$/.exec(String(s)) ?? fail(`docker: invalid containerPort: ${s}${RUN_HELP}`, 125); return { h: Number(m[1]), c: Number(m[2]) }; };
 function parseMount(w, s, base = w.cwd) {
   const [src, dst, mode] = s.split(':');
   if (!dst) return { type: 'volume', src: w.id('anon', 16), dst: src };
@@ -272,16 +274,15 @@ function parseMount(w, s, base = w.cwd) {
 const bytes = (s) => (s ? parseFloat(s) * ({ k: 1e3, m: 1e6, g: 1e9 }[/[kmg]/i.exec(s)?.[0].toLowerCase()] ?? 1) : null);
 
 function removeContainer(w, c, force) {
-  if (c.status === 'running' && !force) fail(`Error response from daemon: cannot remove container "/${c.name}": container is running: stop the container before removing or force remove`);
+  if (c.status === 'running' && !force) fail(`Error response from daemon: cannot remove container "${c.name}": container is running: stop the container before removing or force remove`);
   w.docker.containers = w.docker.containers.filter((x) => x !== c);
 }
 
 const sub = {
-  pull: ({ w, args }) => { const i = pull(w, args[0] ?? fail('docker pull needs an image name')); return `${args[0]}: Pulling from ${args[0].split(':')[0]}\nDigest: sha256:${i.id}\nStatus: Downloaded newer image for ${i.ref}`; },
+  pull: ({ w, args }) => { const i = pull(w, args.filter((a) => a[0] !== '-')[0]); return `${args[0]}: Pulling from ${args[0].split(':')[0]}\nDigest: sha256:${i.id}\nStatus: Downloaded newer image for ${i.ref}`; },
   images: ({ w, args }) => (args.includes('-q') ? w.docker.images.map((i) => i.id).join('\n') : table([['REPOSITORY', 'TAG', 'IMAGE ID', 'SIZE'], ...w.docker.images.map((i) => { const k = i.ref.lastIndexOf(':'); return [i.ref.slice(0, k), i.ref.slice(k + 1), i.id, human(i.size) + 'B']; })])),
   build: ({ w, args }) => {
     const { f, all, _ } = getopt(args, 't tag f file build-arg target platform');
-    if (!_.length) fail('ERROR: "docker build" requires 1 argument. Did you forget the "." for the build context?');
     const { img, out } = build(w, { dir: w.path(_[0]), file: f.f ?? f.file, tag: f.t ?? f.tag, noCache: f['no-cache'], target: f.target, args: Object.fromEntries((all['build-arg'] ?? []).map((x) => x.split('='))) });
     for (const t of [...(all.t ?? []), ...(all.tag ?? [])].slice(1)) w.docker.images.push({ ...structuredClone(img), ref: fullRef(t) });
     return out;
@@ -290,7 +291,7 @@ const sub = {
     const split = splitRun(args);
     const { f, all } = getopt(split.opts, RUN_VALUED);
     const notes = [];
-    const img = need(w, split.image ?? fail('"docker run" requires at least 1 argument.'), notes);
+    const img = need(w, split.image, notes);
     const env = Object.fromEntries([...(all.e ?? []), ...(all.env ?? [])].map((x) => { const i = x.indexOf('='); return i < 0 ? [x, w.env[x] ?? ''] : [x.slice(0, i), x.slice(i + 1)]; }));
     if (f['env-file']) for (const l of w.fs.read(w.path(f['env-file'])).split('\n')) if (l.includes('=') && l[0] !== '#') env[l.slice(0, l.indexOf('='))] = l.slice(l.indexOf('=') + 1);
     const c = createContainer(w, img, { name: f.name, env, ports: [...(all.p ?? []), ...(all.publish ?? [])].map(parsePort), mounts: [...(all.v ?? []), ...(all.volume ?? [])].map((m) => parseMount(w, m)), nets: [f.network ?? f.net ?? 'bridge'], restart: f.restart, user: f.u ?? f.user, mem: bytes(f.m ?? f.memory), cpus: f.cpus, readonly: f['read-only'], cmd: split.cmd });
@@ -307,7 +308,7 @@ const sub = {
     }
     const r = start(w, c);
     if (f.d || f.detach) return { out: c.id.padEnd(64, '0'), err: notes.join('\n') };
-    if (r.ok && !interactive) return { out: c.logs.join('\n'), err: [...notes, `(The container keeps running. In a real terminal this would hold your prompt, so -d is the usual choice.)`].join('\n') };
+    if (r.ok && !interactive) return { out: c.logs.join('\n'), err: [...notes, 'simulator: the container keeps running. The real command keeps your terminal busy until you press Ctrl+C, unless you use -d.'].join('\n') };
     if (f.rm && !r.ok) removeContainer(w, c, true);
     return { out: c.logs.join('\n'), err: notes.join('\n'), code: r.code ?? 0 };
   },
@@ -323,7 +324,7 @@ const sub = {
   start: ({ w, args }) => args.map((n) => { start(w, con(w, n)); return n; }).join('\n'),
   restart: ({ w, args }) => args.map((n) => { start(w, con(w, n)); return n; }).join('\n'),
   rm: ({ w, args }) => { const { f, _ } = getopt(args); return _.map((n) => { removeContainer(w, con(w, n), f.f || f.force); return n; }).join('\n'); },
-  rmi: ({ w, args }) => args.filter((a) => a[0] !== '-').map((n) => { const i = findImage(w, n) ?? fail(`Error response from daemon: No such image: ${n}`); const u = w.docker.containers.find((c) => c.imageId === i.id); if (u && !args.includes('-f')) fail(`Error response from daemon: conflict: unable to remove ${n}, container ${u.name} is using it`); w.docker.images = w.docker.images.filter((x) => x !== i); return `Untagged: ${i.ref}\nDeleted: sha256:${i.id}`; }).join('\n'),
+  rmi: ({ w, args }) => args.filter((a) => a[0] !== '-').map((n) => { const i = findImage(w, n) ?? fail(`Error response from daemon: No such image: ${n}`); const u = w.docker.containers.find((c) => c.imageId === i.id); if (u && !args.includes('-f')) fail(`Error response from daemon: conflict: unable to delete ${n} (${u.status === 'running' ? 'cannot be forced' : 'must be forced'}) - ${u.status === 'running' ? 'container' : 'image is being used by stopped container'} ${u.id}${u.status === 'running' ? ' is using its referenced image' : ''}`); w.docker.images = w.docker.images.filter((x) => x !== i); return `Untagged: ${i.ref}\nDeleted: sha256:${i.id}`; }).join('\n'),
   exec: ({ w, args }) => {
     let i = 0;
     let user;
@@ -339,9 +340,8 @@ const sub = {
   },
   inspect: ({ w, args }) => {
     const { f, _ } = getopt(args, 'f format');
-    if (!_.length) fail("docker: 'inspect' requires at least 1 argument.");
     const c = w.docker.containers.find((x) => x.name === _[0] || x.id.startsWith(_[0]));
-    const i = !c && (findImage(w, _[0]) ?? (w.docker.networks[_[0]] ? null : fail(`Error: No such object: ${_[0]}`)));
+    const i = !c && (findImage(w, _[0]) ?? (w.docker.networks[_[0]] ? null : fail(`[]\nerror: no such object: ${_[0]}`)));
     if (!c && !i) return sub.network({ w, args: ['inspect', _[0]] });
     const o = c ? { Id: c.id, Name: '/' + c.name, State: { Status: c.status, ExitCode: c.code ?? 0, OOMKilled: false }, RestartCount: c.restarts ?? 0, Config: { Image: c.image, User: c.user, Env: Object.entries(c.env).map(([k, v]) => `${k}=${v}`), Cmd: c.cmd, WorkingDir: c.workdir }, HostConfig: { Memory: c.mem ?? 0, RestartPolicy: { Name: c.restart ?? 'no' }, ReadonlyRootfs: !!c.readonly }, Mounts: c.mounts.map((m) => ({ Type: m.type, Source: m.src, Destination: m.dst, RW: !m.ro })), NetworkSettings: { Networks: Object.fromEntries(c.nets.map((n) => [n, {}])), Ports: Object.fromEntries(c.ports.map((p) => [`${p.c}/tcp`, [{ HostPort: String(p.h) }]])) } }
       : { Id: i.id, RepoTags: [i.ref], Size: Math.round(i.size), Config: { User: i.config.user, Env: Object.entries(i.config.env).map(([k, v]) => `${k}=${v}`), Cmd: i.config.cmd, WorkingDir: i.config.workdir, ExposedPorts: i.config.expose } };
@@ -349,10 +349,10 @@ const sub = {
     if (fmt) return String(fmt).replace(/\{\{\s*(?:json )?\.([\w.]*)\s*\}\}/g, (m, p) => { const v = p.split('.').filter(Boolean).reduce((a, k) => a?.[k], o); return typeof v === 'object' ? JSON.stringify(v) : String(v ?? '<no value>'); });
     return JSON.stringify([o], null, 2);
   },
-  history: ({ w, args }) => table([['CREATED BY', 'SIZE'], ...(findImage(w, args.filter((a) => a[0] !== '-')[0]) ?? fail('No such image')).history.slice().reverse().map((h) => [h.by.slice(0, 70), human(h.size) + 'B'])]),
+  history: ({ w, args }) => table([['CREATED BY', 'SIZE'], ...(findImage(w, args.filter((a) => a[0] !== '-')[0]) ?? fail(`Error response from daemon: No such image: ${fullRef(args.filter((a) => a[0] !== '-')[0])}`)).history.slice().reverse().map((h) => [h.by.slice(0, 70), human(h.size) + 'B'])]),
   tag: ({ w, args }) => { const i = findImage(w, args[0]) ?? fail(`Error response from daemon: No such image: ${args[0]}`); w.docker.images = w.docker.images.filter((x) => x.ref !== fullRef(args[1])); w.docker.images.push({ ...structuredClone(i), ref: fullRef(args[1]) }); return ''; },
   login: ({ w, args, stdin }) => { const { f, _ } = getopt(args, 'u p username password'); const pw = f.p ?? f.password ?? (f['password-stdin'] ? stdin?.trim() : null); if (!pw) fail('Error: Password required'); w.docker.auth = _[0] ?? 'docker.io'; return { out: 'Login Succeeded', err: f.p ? 'WARNING! Using --password via the CLI is insecure. Use --password-stdin.' : '' }; },
-  push: ({ w, args: given }) => { const args = given.filter((a) => a[0] !== '-'); const i = findImage(w, args[0]) ?? fail(`An image does not exist locally with the tag: ${args[0]}`); if (!w.docker.auth) fail('denied: requested access to the resource is denied. Run docker login first.'); (w.sharedRegistry ?? w.docker.registry)[i.ref] = structuredClone(i); return `The push refers to repository [${i.ref.split(':')[0]}]\n${i.ref.split(':').pop()}: digest: sha256:${i.id}`; },
+  push: ({ w, args: given }) => { const args = given.filter((a) => a[0] !== '-'); const i = findImage(w, args[0]) ?? fail(`An image does not exist locally with the tag: ${args[0]}`); if (!w.docker.auth) fail('denied: requested access to the resource is denied'); (w.sharedRegistry ?? w.docker.registry)[i.ref] = structuredClone(i); return `The push refers to repository [${i.ref.split(':')[0]}]\n${i.ref.split(':').pop()}: digest: sha256:${i.id}`; },
   network: ({ w, args }) => {
     const [v, ...r] = args;
     const { _ } = getopt(r, 'd driver subnet');
@@ -363,17 +363,18 @@ const sub = {
     if (v === 'connect') { const c = con(w, _[1]); c.nets = [...new Set([...c.nets, _[0]])]; return ''; }
     if (v === 'disconnect') { const c = con(w, _[1]); c.nets = c.nets.filter((n) => n !== _[0]); return ''; }
     if (v === 'inspect') return JSON.stringify([{ Name: _[0], Driver: 'bridge', Containers: w.docker.containers.filter((c) => c.status === 'running' && c.nets.includes(_[0])).map((c) => c.name) }], null, 2);
-    if (v === 'rm') { if (w.docker.containers.some((c) => c.nets.includes(_[0]))) fail(`error while removing network: ${_[0]} has active endpoints`); delete N[_[0]]; return _[0]; }
-    return fail(`docker network ${v ?? ''}: not modelled`);
+    if (v === 'rm') { if (w.docker.containers.some((c) => c.nets.includes(_[0]))) fail(`Error response from daemon: error while removing network: network ${_[0]} has active endpoints (${w.docker.containers.filter((c) => c.nets.includes(_[0])).map((c) => `name:"${c.name}" id:"${c.id}"`).join(', ')})`); delete N[_[0]]; return _[0]; }
+    return fail(absent(`docker network ${v}`));
   },
   volume: ({ w, args }) => {
     const [v, n] = args;
     const V = w.docker.volumes;
     if (v === 'ls') return table([['DRIVER', 'VOLUME NAME'], ...Object.keys(V).map((k) => ['local', k])]);
     if (v === 'create') { V[n] ??= { files: {} }; return n; }
+    if (v === 'inspect' && !V[n]) fail(`[]\nError response from daemon: get ${n}: no such volume`);
     if (v === 'inspect') return JSON.stringify([{ Name: n, Driver: 'local', Mountpoint: `/var/lib/docker/volumes/${n}/_data` }], null, 2);
-    if (v === 'rm') { if (!V[n]) fail(`Error: no such volume: ${n}`); if (w.docker.containers.some((c) => c.mounts.some((m) => m.src === n))) fail(`Error response from daemon: remove ${n}: volume is in use`); delete V[n]; return n; }
-    return fail(`docker volume ${v ?? ''}: not modelled`);
+    if (v === 'rm') { if (!V[n]) fail(`Error response from daemon: get ${n}: no such volume`); if (w.docker.containers.some((c) => c.mounts.some((m) => m.src === n))) fail(`Error response from daemon: remove ${n}: volume is in use - [${w.docker.containers.filter((c) => c.mounts.some((m) => m.src === n)).map((c) => c.id).join(', ')}]`); delete V[n]; return n; }
+    return fail(absent(`docker volume ${v}`));
   },
   stats: ({ w }) => table([['NAME', 'CPU %', 'MEM USAGE / LIMIT'], ...w.docker.containers.filter((c) => c.status === 'running').map((c) => [c.name, '0.4%', `38MiB / ${c.mem ? human(c.mem) : '7.8G'}`])]),
   top: ({ w, args }) => { const c = con(w, args[0]); return table([['UID', 'PID', 'CMD'], [c.user || 'root', 1, c.cmd.join(' ')]]); },
@@ -382,12 +383,12 @@ const sub = {
     const stopped = w.docker.containers.filter((c) => c.status !== 'running');
     if (args[0] === 'df') return table([['TYPE', 'TOTAL', 'SIZE'], ['Images', w.docker.images.length, human(w.docker.images.reduce((a, i) => a + i.size, 0)) + 'B'], ['Containers', w.docker.containers.length, ''], ['Local Volumes', Object.keys(w.docker.volumes).length, '']]);
     if (args[0] === 'prune') { w.docker.images = w.docker.images.filter((i) => !dangling.includes(i)); w.docker.containers = w.docker.containers.filter((c) => !stopped.includes(c)); return `Removed ${stopped.length} container(s) and ${dangling.length} dangling image(s).`; }
-    return fail('docker system: df and prune are modelled');
+    return fail(absent(`docker system ${args[0]}`));
   },
-  container: ({ w, args }) => sub[{ ls: 'ps' }[args[0]] ?? args[0]]?.({ w, args: args.slice(1) }) ?? fail('unknown command'),
-  image: ({ w, args }) => (args[0] === 'prune' ? sub.system({ w, args: ['prune'] }) : sub[{ ls: 'images', rm: 'rmi' }[args[0]] ?? args[0]]?.({ w, args: args.slice(1) }) ?? fail('unknown command')),
+  container: ({ w, args }) => sub[{ ls: 'ps' }[args[0]] ?? args[0]]?.({ w, args: args.slice(1) }) ?? fail(absent(`docker container ${args[0]}`)),
+  image: ({ w, args }) => (args[0] === 'prune' ? sub.system({ w, args: ['prune'] }) : sub[{ ls: 'images', rm: 'rmi' }[args[0]] ?? args[0]]?.({ w, args: args.slice(1) }) ?? fail(absent(`docker container ${args[0]}`))),
   compose: (c) => compose(c),
-  version: () => 'Docker version 27.3.1 (simulated)',
+  version: () => 'Docker version 29.9.3 (simulated)',
 };
 
 const RUN_VALUED = 'name e env p publish v volume network net restart u user m memory cpus env-file w workdir entrypoint h hostname l label pull platform cap-drop cap-add security-opt pids-limit tmpfs';
@@ -417,7 +418,6 @@ function compose({ w, args }) {
   if (verb === 'config') return yaml.dump(spec);
   if (verb === 'ps') return table([['NAME', 'IMAGE', 'SERVICE', 'STATUS', 'PORTS'], ...mine.filter((c) => c.status === 'running' || f.a).map((c) => [c.name, c.image, c.service, c.status === 'running' ? 'Up 1 minute' : `Exited (${c.code})`, c.ports.map((p) => `0.0.0.0:${p.h}->${p.c}/tcp`).join(', ')])]);
   if (verb === 'logs') return mine.filter((c) => !names.length || names.includes(c.service)).flatMap((c) => c.logs.map((l) => `${c.service}-1  | ${l}`)).join('\n');
-  if (verb === 'exec' && !names.length) fail('docker compose exec requires a service name and a command');
   if (verb === 'exec') { const i = args.indexOf(names[0], args.indexOf('exec')); const c = mine.find((x) => x.service === names[0]) ?? fail(`service "${names[0]}" is not running`); return sub.exec({ w, args: [c.name, ...args.slice(i + 1)] }); }
   if (verb === 'down') {
     w.docker.containers = w.docker.containers.filter((c) => c.project !== proj);
@@ -463,10 +463,10 @@ function compose({ w, args }) {
       const r = start(w, c);
       out.push(` Container ${c.name}  ${r.ok ? 'Started' : `Exited (${r.code})`}`);
     }
-    if (verb === 'up' && !f.d) out.push('(Running in the background. In a real terminal, use -d to get your prompt back.)');
+    if (verb === 'up' && !f.d) out.push('simulator: the containers keep running. The real command keeps your terminal busy until you press Ctrl+C, unless you use -d.');
     return out.join('\n');
   }
-  return fail(`docker compose ${verb ?? ''}: up, down, ps, logs, exec, build, restart and config are modelled`);
+  return fail(absent(`docker compose ${verb}`));
 }
 
 const dotenv = (w, dir) => Object.fromEntries((w.fs.get(dir + '/.env')?.c ?? '').split('\n').filter((l) => l.includes('=') && l[0] !== '#').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
@@ -474,11 +474,9 @@ const dotenv = (w, dir) => Object.fromEntries((w.fs.get(dir + '/.env')?.c ?? '')
 export const docker = {
   docker({ w, args, stdin }) {
     const [cmd, ...rest] = args;
-    if (!cmd || cmd === '--help' || cmd === 'help') return `Usage: docker COMMAND\n\nModelled here: ${Object.keys(sub).join(' ')}`;
+    if (!cmd || cmd === '--help' || cmd === 'help') return `Usage:  docker [OPTIONS] COMMAND\n\nA self-sufficient runtime for containers\n\nCommands simulated on this site:\n  ${Object.keys(sub).join('\n  ')}\n\nRun 'docker COMMAND --help' for more information on a command.`;
     if (cmd === '--version') return sub.version();
-    const fn = Object.hasOwn(sub, cmd) ? sub[cmd] : fail(`docker: '${cmd}' is not modelled in this simulator. See 'docker help'.`);
-    if (cmd === 'network' && !(['ls', 'prune'].includes(rest[0]) || rest.length > 1)) fail('Usage: docker network ls | create NAME | inspect NAME | connect NETWORK CONTAINER | rm NAME');
-    if (['inspect', 'push', 'pull', 'history', 'tag'].includes(cmd) && !rest.some((a) => a[0] !== '-')) fail(`docker: '${cmd}' requires at least 1 argument.`);
+    const fn = Object.hasOwn(sub, cmd) ? sub[cmd] : fail(absent(`docker ${cmd}`));
     return fn({ w, args: rest, stdin });
   },
   'docker-compose': ({ w, args }) => compose({ w, args }),

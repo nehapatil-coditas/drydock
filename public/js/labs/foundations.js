@@ -120,7 +120,7 @@ export const gitLabs = [
       w.seen = [];
     },
     steps: [
-      { do: 'Push your commit to `origin main` and read the rejection.', hint: '`git push origin main`', solve: ['git push origin main'], check: (w) => w.saw(/non-fast-forward/), note: 'Someone pushed first. Forcing the push here would erase their commit.' },
+      { do: 'Push your commit to `origin main` and read the rejection.', hint: '`git push origin main`', solve: ['git push origin main'], check: (w) => w.saw(/\[rejected\]/), note: 'Someone pushed first. Forcing the push here would erase their commit.' },
       { do: 'Download the new commits without changing your files, then see how the branches diverged.', hint: '`git fetch`, then `git log --oneline --graph --all`', solve: ['git fetch', 'git log --oneline --graph --all'], check: (w) => w.saw(/origin\/main\) Add search/), note: '`fetch` is always safe. `pull` is a fetch followed by a merge or rebase.' },
       { do: 'Replay your commit on top of `origin/main`.', hint: '`git rebase origin/main`', solve: ['git rebase origin/main'], check: (w) => { const r = repo(w); const h = r.objects[headId(r)]; return h.parents.length === 1 && h.parents[0] === r.tracking['origin/main'] && 'sort.js' in h.tree && 'search.js' in h.tree; }, note: 'Your commit has a new ID because its parent changed. That is fine: nobody else had the old one.' },
       { do: 'Push again.', hint: '`git push origin main`', solve: ['git push origin main'], check: (w) => { const r = repo(w); const t = w.remotes[r.url]; return t.heads.main === r.heads.main && 'search.js' in t.objects[t.heads.main].tree; }, note: 'If you ever must overwrite your own remote branch, use `--force-with-lease`. It refuses when someone else has pushed.' },

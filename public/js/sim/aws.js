@@ -3,13 +3,16 @@
 import { CmdError, basename } from './vfs.js';
 import { hash, table } from './util.js';
 import { runHandler } from './lambda.js';
+import { awsName, awsUsage } from './guard.js';
 
 export const REGION = 'eu-west-1';
 const ACCOUNT = '000000000000';
 export const MY_IP = '198.51.100.7';
 
 const raise = (m, code) => { const e = new CmdError(m, code); e.raw = true; throw e; };
-const usage = (m) => raise(`aws: error: ${m}`, 252);
+const usage = (m) => raise(/^(Error parsing|--zip-file)/.test(m) ? `\naws: [ERROR]: ${m}` : awsUsage(m), 252);
+const sim = (m) => raise(`simulator: ${m}`, 252);
+const mustExist = (svc, cmd) => { const m = awsName(AWS_WORDS, svc, cmd); if (m) raise(m, 252); };
 const err = (code, op, msg) => raise(`An error occurred (${code}) when calling the ${op} operation: ${msg}`, 254);
 const json = (x) => JSON.stringify(x, null, 4);
 const list = (w, type) => Object.entries(w.cloud).filter(([, x]) => x.type === type);
@@ -105,7 +108,7 @@ for (const k of ['user', 'role']) {
 // ---- S3 ---------------------------------------------------------------------------------------
 
 const BLOCKS = ['BlockPublicAcls', 'IgnorePublicAcls', 'BlockPublicPolicy', 'RestrictPublicBuckets'];
-const bucketOf = (w, name, op) => get(w, name, 'aws_s3_bucket') ?? err('NoSuchBucket', op, `The specified bucket does not exist: ${name}`);
+const bucketOf = (w, name, op) => get(w, name, 'aws_s3_bucket') ?? err('NoSuchBucket', op, `The specified bucket does not exist`);
 const blocks = (b) => b.bpa ?? Object.fromEntries(BLOCKS.map((k) => [k, true]));
 const versioned = (w, name) => w.cloud[name].versioning === 'Enabled' || arr(w.cloud[`${name}/versioning`]?.attrs.versioning_configuration)[0]?.status === 'Enabled';
 const latest = (b, key) => { const v = Object.hasOwn(b.objects ?? {}, key) ? b.objects[key][0] : null; return v && !v.del ? v : null; };
@@ -161,7 +164,7 @@ function s3(w, cmd, o, ctx) {
       return [...[...pre].map((p) => `${' '.repeat(27)}PRE ${p}`), ...rows].join('\n');
     }
     case 'mb': {
-      if (!A?.bucket) usage('usage: aws s3 mb s3://BUCKET');
+      if (!A?.bucket) raise(a ? '<S3Uri>\nError: Invalid argument type' : awsUsage('the following arguments are required: path'), 252);
       if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(A.bucket)) raise(`make_bucket failed: s3://${A.bucket} Parameter validation failed: Invalid bucket name "${A.bucket}": use 3 to 63 lowercase letters, numbers, dots and hyphens`, 255);
       check(w, ctx, 's3:CreateBucket', s3Arn(A.bucket), 'CreateBucket');
       if (w.cloud[A.bucket]) raise(`make_bucket failed: s3://${A.bucket} An error occurred (BucketAlreadyOwnedByYou) when calling the CreateBucket operation: Your previous request to create the named bucket succeeded and you already own it.`, 1);
@@ -169,7 +172,7 @@ function s3(w, cmd, o, ctx) {
       return `make_bucket: ${A.bucket}`;
     }
     case 'rb': {
-      if (!A?.bucket) usage('usage: aws s3 rb s3://BUCKET [--force]');
+      if (!A?.bucket) raise(a ? '<S3Uri>\nError: Invalid argument type' : awsUsage('the following arguments are required: path'), 252);
       const x = bucketOf(w, A.bucket, 'DeleteBucket');
       check(w, ctx, 's3:DeleteBucket', s3Arn(A.bucket), 'DeleteBucket');
       if (o.force) for (const k of s3Keys(x)) s3Delete(w, A.bucket, k);
@@ -178,13 +181,13 @@ function s3(w, cmd, o, ctx) {
       return `remove_bucket: ${A.bucket}`;
     }
     case 'cp': case 'mv': {
-      if (!a || !b || (!A && !B)) usage('usage: aws s3 cp <LocalPath> <S3Uri> or <S3Uri> <LocalPath> or <S3Uri> <S3Uri>');
+      if (!a || !b || (!A && !B)) raise(b ? `usage: aws s3 ${cmd} <LocalPath> <S3Uri> or <S3Uri> <LocalPath> or <S3Uri> <S3Uri>\nError: Invalid argument type` : awsUsage('the following arguments are required: paths'), 252);
       if (o.recursive) {
-        if (A && B) usage('Recursive copies between buckets are not modelled here.');
+        if (A && B) sim('copying a folder from one bucket to another is real, but this site does not simulate it.');
         if (B) return under(a).map(([f, rel]) => { put({ bucket: B.bucket, key: dirKey(B) + rel }, w.fs.read(f)); if (cmd === 'mv') w.fs.remove(f); return `upload: ${local(w, f)} to s3://${B.bucket}/${dirKey(B)}${rel}`; }).join('\n');
         return keys(A).map((k) => { const to = w.path(`${b}/${k.slice(dirKey(A).length)}`); save(to, read({ ...A, key: k })); if (cmd === 'mv') del({ ...A, key: k }); return `download: s3://${A.bucket}/${k} to ${local(w, to)}`; }).join('\n');
       }
-      const text = A ? read(A) : w.fs.isDir(w.path(a)) ? raise(`upload failed: ${a} is a directory. Use --recursive.`, 1) : w.fs.read(w.path(a));
+      const text = A ? read(A) : !w.fs.exists(w.path(a)) ? raise(`\nThe user-provided path ${a} does not exist.`, 255) : w.fs.isDir(w.path(a)) ? raise(`upload failed: ${a} is a directory. Use --recursive.`, 1) : w.fs.read(w.path(a));
       const verb = A ? (B ? 'copy' : 'download') : 'upload';
       const from = A ? `s3://${A.bucket}/${A.key}` : local(w, a);
       const file = basename(A ? A.key : w.path(a));
@@ -196,7 +199,7 @@ function s3(w, cmd, o, ctx) {
       return `${cmd === 'mv' ? 'move' : verb}: ${from} to ${to}`;
     }
     case 'sync': {
-      if (!a || !b || !A === !B) usage('Modelled here: aws s3 sync <LocalPath> <S3Uri> and aws s3 sync <S3Uri> <LocalPath>');
+      if (!a || !b || !A === !B) { if (A && B) sim('sync between two buckets is real, but this site does not simulate it.'); raise(b ? 'usage: aws s3 sync <LocalPath> <S3Uri> or <S3Uri> <LocalPath> or <S3Uri> <S3Uri>\nError: Invalid argument type' : awsUsage('the following arguments are required: paths'), 252); };
       if (A) return keys(A).flatMap((k) => { const to = w.path(`${b}/${k.slice(dirKey(A).length)}`); const c = read({ ...A, key: k }); if (w.fs.get(to)?.c === c) return []; save(to, c); return [`download: s3://${A.bucket}/${k} to ${local(w, to)}`]; }).join('\n');
       const have = keys({ bucket: B.bucket, key: dirKey(B) });
       const files = under(a);
@@ -205,15 +208,15 @@ function s3(w, cmd, o, ctx) {
       return out.join('\n');
     }
     case 'rm': {
-      if (!A?.bucket || (!A.key && !o.recursive)) usage('usage: aws s3 rm <S3Uri> [--recursive]');
+      if (!A?.bucket || (!A.key && !o.recursive)) raise(a ? 'usage: aws s3 rm <S3Uri>\nError: Invalid argument type' : awsUsage('the following arguments are required: paths'), 252);
       return (o.recursive ? keys(A) : [A.key]).map((k) => { del({ ...A, key: k }); return `delete: s3://${A.bucket}/${k}`; }).join('\n');
     }
     case 'presign': {
-      if (!A?.key) usage('usage: aws s3 presign <S3Uri> [--expires-in SECONDS]');
+      if (!A?.key) raise(awsUsage(a ? 'argument path: must be an S3 address with a key' : 'the following arguments are required: path'), 252);
       bucketOf(w, A.bucket, 'GetObject');
       return `https://${A.bucket}.s3.${REGION}.amazonaws.com/${A.key}?X-Amz-Expires=${one(o, 'expires-in') ?? 3600}&X-Amz-Signature=${sign(A.bucket, A.key)}`;
     }
-    default: return usage('Modelled here: aws s3 ls, mb, rb, cp, mv, sync, rm, presign');
+    default: return sim(`aws s3 ${cmd} is real, but this site does not simulate it.`);
   }
 }
 const sign = (b, k) => hash(`presigned ${b}/${k}`).slice(0, 32);
@@ -469,7 +472,7 @@ export function cloudTick(w) {
 // ---- Lambda and logs --------------------------------------------------------------------------
 
 const fnOf = (w, n, op) => list(w, 'aws_lambda_function').find(([, x]) => x.attrs.function_name === n)?.[1] ?? err('ResourceNotFoundException', op, `Function not found: arn:aws:lambda:${REGION}:${ACCOUNT}:function:${n}`);
-const zipOf = (w, v, op) => { if (!/^fileb:\/\//.test(v ?? '')) usage('--zip-file must be a file with the prefix fileb://'); fileArg(w, v); return w.fs.get(w.path(v.slice(8))).z ?? err('InvalidParameterValueException', op, 'Could not unzip uploaded file. Please check your file, then try to upload again.'); };
+const zipOf = (w, v, op) => { if (!/^fileb:\/\//.test(v ?? '')) usage('--zip-file must be a zip file with the fileb:// prefix.\nExample usage: --zip-file fileb://path/to/file.zip'); fileArg(w, v); return w.fs.get(w.path(v.slice(8))).z ?? err('InvalidParameterValueException', op, 'Could not unzip uploaded file. Please check your file, then try to upload again.'); };
 const num = (o, k, lo, hi, op) => { const n = Number(one(o, k)); if (!Number.isInteger(n) || n < lo || n > hi) err('ValidationException', op, `Value '${one(o, k)}' at '${k}' failed to satisfy constraint: it must be from ${lo} to ${hi}`); return n; };
 const envOf = (v) => { if (/^\s*\{/.test(v)) { try { return JSON.parse(v).Variables ?? {}; } catch { usage('Error parsing parameter --environment: Invalid JSON'); } } const m = /^Variables=\{(.*)\}$/.exec(v); if (!m) usage('--environment looks like this: "Variables={NAME=value}"'); return Object.fromEntries(m[1].split(',').filter(Boolean).map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])); };
 const config = (x) => ({ FunctionName: x.attrs.function_name, Runtime: x.attrs.runtime, Role: x.attrs.role, Handler: x.attrs.handler, Timeout: x.attrs.timeout, MemorySize: x.attrs.memory_size, ...(x.attrs.environment ? { Environment: { Variables: x.attrs.environment } } : {}) });
@@ -542,9 +545,9 @@ const ABOUT = { sts: 'who am I', iam: 'users, roles and access policies', s3: 'f
 function help([svc, cmd]) {
   const list = (a) => a.map((x) => `  ${x}`).join('\n');
   if (!svc) return `aws <service> <action> [options]\n\nSERVICES\n${list(Object.keys(AWS_WORDS).map((k) => `${k.padEnd(13)}${ABOUT[k] ?? ''}`))}\n\nNext: aws ec2 help`;
-  if (!Object.hasOwn(AWS_WORDS, svc)) usage(`argument command: Invalid choice: '${svc}'. Modelled here: ${Object.keys(AWS_WORDS).join(', ')}`);
+  if (!Object.hasOwn(AWS_WORDS, svc)) mustExist(svc);
   if (!cmd) return `aws ${svc} <action> [options]\n\nACTIONS\n${list(AWS_WORDS[svc])}\n\nNext: aws ${svc} ${AWS_WORDS[svc][0]} help`;
-  if (!AWS_WORDS[svc].includes(cmd)) usage(`argument operation: Invalid choice: '${cmd}'. Modelled for ${svc}: ${AWS_WORDS[svc].join(', ')}`);
+  mustExist(svc, cmd);
   if (svc === 's3') return `aws s3 ${cmd} ${{ cp: '<from> <to>', mv: '<from> <to>', sync: '<from> <to>', ls: '[s3://bucket/folder]' }[cmd] ?? '<s3://bucket/file>'}\n\nAn address in S3 looks like s3://bucket/file. Everything else is a file on this computer.\n\nOPTIONS\n${list(S3_FLAGS.map((x) => `--${x}`))}`;
   const known = SERVICES[svc][cmd];
   return `aws ${svc} ${cmd}${(known.need ?? []).map((x) => ` --${x} <value>`).join('')}\n\nREQUIRED\n${known.need?.length ? list(known.need.map((x) => `--${x}`)) : '  nothing'}\n\nOPTIONAL\n${known.opt?.length ? list(known.opt.map((x) => `--${x}`)) : '  nothing'}`;
@@ -552,7 +555,7 @@ function help([svc, cmd]) {
 
 export const aws = {
   aws({ w, args }) {
-    if (args[0] === '--version') return 'aws-cli/2.22.0 (simulated)';
+    if (args[0] === '--version') return 'aws-cli/2.32.28 (simulated)';
     const all = parseArgs(args);
     const [svc, cmd, ...rest] = all._;
     const o = { ...all, _: rest };
@@ -561,18 +564,17 @@ export const aws = {
     if (ctx.who && !w.cloud[`user/${ctx.who}`]) raise(`The config profile (${ctx.who}) could not be found`, 255);
     const region = one(o, 'region') ?? w.env.AWS_REGION ?? REGION;
     if (all._.at(-1) === 'help') return help(all._.slice(0, -1));
-    if (o.output && one(o, 'output') !== 'table') usage('Here lists are always printed as tables, so --output is not needed.');
-    if (o.filters) usage('--filters is not modelled here. Use grep on the table instead.');
-    if (o.query) usage('--query is not modelled here. Lists are printed as tables, so you can use grep and awk.');
+    if (o.output && one(o, 'output') !== 'table') sim('lists are always printed as tables here. The real AWS CLI prints JSON, and --output changes that.');
+    if (o.filters) sim('--filters is real, but this site does not simulate it. grep on the table also works.');
+    if (o.query) sim('--query is real, but this site does not simulate it. grep and awk on the table also work.');
     for (const k of ['profile', 'region', 'output', 'no-cli-pager']) delete o[k];
-    if (!svc) usage(`usage: aws <service> <command> [parameters]. Modelled here: ${Object.keys(AWS_WORDS).join(', ')}`);
-    if (!Object.hasOwn(AWS_WORDS, svc)) usage(`argument command: Invalid choice: '${svc}'. Modelled here: ${Object.keys(AWS_WORDS).join(', ')}`);
-    if (!cmd || !AWS_WORDS[svc].includes(cmd)) usage(`argument operation: ${cmd ? `Invalid choice: '${cmd}'` : 'an operation is required'}. Modelled for ${svc}: ${AWS_WORDS[svc].join(', ')}`);
-    const known = svc === 's3' ? { opt: S3_FLAGS, free: 2 } : SERVICES[svc][cmd];
-    const strange = Object.keys(o).filter((k) => k !== '_' && ![...(known.need ?? []), ...(known.opt ?? [])].includes(k));
-    if (strange.length || o._.length > (known.free ?? 0)) usage(`Unknown options: ${[...strange.map((k) => `--${k}`), ...o._.slice(known.free ?? 0)].join(', ')}`);
-    const missing = (known.need ?? []).filter((k) => !o[k]?.length || o[k][0] === '');
-    if (missing.length) usage(`the following arguments are required: ${missing.map((k) => `--${k}`).join(', ')}`);
+    mustExist(svc, cmd);
+    const takes = svc === 's3' ? { opt: S3_FLAGS, free: 2 } : SERVICES[svc][cmd];
+    const strange = Object.keys(o).filter((k) => k !== '_' && ![...(takes.need ?? []), ...(takes.opt ?? [])].includes(k));
+    if (strange.length || o._.length > (takes.free ?? 0)) raise(`${svc === 's3' ? '' : awsUsage('').split('\n').slice(3).join('\n')}\nUnknown options: ${[...strange.flatMap((k) => [`--${k}`, ...(Array.isArray(o[k]) ? o[k] : [])]), ...o._.slice(takes.free ?? 0)].join(', ')}\n`, 252);
+    const missing = (takes.need ?? []).filter((k) => !o[k]?.length || o[k][0] === '');
+    const lacks = [...missing.map((k) => `--${k}`), ...(takes.free && !o._.length && svc !== 's3' ? ['outfile'] : [])];
+    if (lacks.length) usage(`the following arguments are required: ${lacks.join(', ')}`);
     if (svc === 's3') return s3(w, cmd, o, ctx);
     const op = pascal(cmd);
     if (region !== REGION && !['iam', 'sts', 's3api'].includes(svc)) {
@@ -581,7 +583,7 @@ export const aws = {
     }
     if (ctx.who && !['sts', 's3api'].includes(svc)) check(w, ctx, `${svc === 'elbv2' ? 'elasticloadbalancing' : svc}:${op}`, '*', op);
     if (ctx.who && svc === 's3api' && !['get-object', 'delete-object'].includes(cmd)) check(w, ctx, `s3:${op}`, s3Arn(one(o, 'bucket')), op);
-    return known.run(w, o, op, ctx);
+    return takes.run(w, o, op, ctx);
   },
   zip({ w, args }) {
     const [to, ...files] = args.filter((a) => !a.startsWith('-'));
