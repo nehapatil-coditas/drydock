@@ -76,10 +76,10 @@ function home() {
   const next = nextStep();
   const begun = done || Object.keys(store.data.lessons).length;
   const loading = toLoad.splice(0).filter((id) => store.isDone(id));
-  document.title = 'Drydock: hands-on DevOps practice';
+  document.title = 'DevOps by Doing: hands-on practice';
   app.innerHTML = `<section class="hero"><div class="wrap">
       <div class="lead"><h1>Learn DevOps with your hands on the keyboard</h1>
-      <p>Watch how things work, read a short lesson, then practise in a lab. Already experienced? Go straight to a broken cluster and fix it.</p>
+      <p>Break it here, not in production. Watch how things work, read a short lesson, then practise in a lab. Already experienced? Go straight to a broken cluster and fix it.</p>
       <p class="actions">${next.id ? `<a class="btn" href="${next.href}" data-testid="home-start-link">${begun ? esc(next.label) : 'Start learning from zero'}</a>` : ''}<a class="btn ghost" href="#incidents" data-jump="incidents" data-testid="home-incidents-link">Try an incident</a></p></div>
       ${drawShip(GROUPS, (id) => store.isDone(id), loading)}
       <p class="under">Every container is a lab. The dock fills as you finish them: <b>${done} of ${ALL.length}</b> done.</p>
@@ -108,7 +108,7 @@ function home() {
 const sceneList = () => `<ul class="scenes">${SCENES.map((s) => `<li class="t-${s.track}"><a href="#/how/${s.id}" data-testid="how-link-${s.id}"><i class="place is-ok">${drawing(s.cover, ['ok', ''], {})}</i><div><b>${esc(s.title)}</b><span>${esc(s.goal)}</span></div></a></li>`).join('')}</ul>`;
 
 function scenes() {
-  document.title = 'Simulations - Drydock';
+  document.title = 'Simulations - DevOps by Doing';
   app.innerHTML = `<section class="wrap page wider"><h1>See how it works</h1><p>Choose what happens, guess how it ends, and watch it step by step.</p>${sceneList()}</section>`;
 }
 
@@ -140,7 +140,7 @@ function labPage(id) {
   let took = 0;
   const isBox = id === 'sandbox';
   const teach = lessonFor(isInc ? 'start-incident' : id);
-  document.title = `${lab.title} - Drydock`;
+  document.title = `${lab.title} - DevOps by Doing`;
 
   app.innerHTML = `<div class="work ${isInc ? 'inc' : ''}">
     <aside class="brief" tabindex="0" aria-label="Instructions"><p class="crumb"><a href="#/">Learn</a> / ${isInc ? `Incident, ${esc(lab.topic)}` : lab.track === 'sandbox' ? 'Sandbox' : esc(TRACKS.find((t) => t.id === lab.track).name)}</p><h1>${esc(lab.title)}</h1>${teach ? `<p class="teach">${store.learned(teach.id) ? 'Need a reminder?' : 'New to this?'} <a href="#/learn/${teach.id}" data-testid="lab-lesson-link">Read the lesson: ${esc(teach.title)}</a></p>` : ''}<div id="guide"></div>${!isInc && !isBox ? `<details class="kitbox" ${matchMedia('(min-width: 900px)').matches ? 'open' : ''}><summary data-testid="lab-kit-toggle">Commands you need</summary><p class="quiet">Click one to put it in the terminal. Then replace the words in CAPITALS.</p>${kitList(id, true)}</details>` : ''}</aside>
@@ -330,7 +330,7 @@ function labPage(id) {
 // ---- reference and progress ---------------------------------------------------------------------
 
 function reference() {
-  document.title = 'Reference - Drydock';
+  document.title = 'Reference - DevOps by Doing';
   app.innerHTML = `<section class="wrap page"><h1>Reference</h1><p>Words and commands. Look for the question you have, not only for the command.</p><label class="search">Search<input id="q" type="search" autocomplete="off" data-testid="reference-search-input"></label><div id="hits" aria-live="polite"></div></section>`;
   const draw = () => {
     const q = $('#q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -345,13 +345,13 @@ function reference() {
 
 function progress(msg = '') {
   const learned = Object.keys(store.data.lessons).length;
-  document.title = 'Your progress - Drydock';
+  document.title = 'Your progress - DevOps by Doing';
   app.innerHTML = `<section class="wrap page"><h1>Your progress</h1><p>Progress is stored in this browser only. Export it to move to another machine or to keep a copy.</p>${store.saved || !(learned + Object.keys(store.data.labs).length) ? '' : '<p class="err">This browser is not letting the site save. Export your progress before you close the tab.</p>'}
     <h2>Lessons</h2><ul class="sizes big"><li><span>Learned</span><b>${learned} of ${LESSONS.length}</b><span class="bar"><i data-w="${Math.round((learned / LESSONS.length) * 100)}"></i></span></li></ul><h2>Labs</h2><ul class="sizes big">${GROUPS.map((t) => `<li class="t-${t.id}"><span>${esc(t.name)}</span><b>${count(t.labs)} of ${t.labs.length}</b><span class="bar"><i data-w="${Math.round((count(t.labs) / t.labs.length) * 100)}"></i></span></li>`).join('')}</ul>
     <p class="actions"><button class="btn" id="exp" data-testid="progress-export-button">Export</button><label class="btn ghost">Import<input class="sr" type="file" id="imp" accept="application/json,.json" data-testid="progress-import-input"></label><button class="btn ghost" id="wipe" data-testid="progress-clear-button">Clear everything</button></p><p id="msg" role="status">${esc(msg)}</p></section>`;
   app.querySelectorAll('[data-w]').forEach((x) => { x.style.width = `${x.dataset.w}%`; });
-  $('#exp').onclick = () => { const u = URL.createObjectURL(new Blob([serialize(store.data)], { type: 'application/json' })); const a = document.createElement('a'); a.href = u; a.download = 'drydock-progress.json'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); $('#msg').textContent = 'Exported to your downloads.'; };
-  $('#imp').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const d = f.size > LIMITS.bytes ? null : deserialize(await f.text().catch(() => ''), store.known, store.lessons); if (!d) { $('#msg').textContent = 'That is not a Drydock progress file. Nothing was changed.'; return; } store.replace(d); progress(`Imported. ${Object.keys(d.lessons).length} lessons and ${count(ALL)} labs are done.`); };
+  $('#exp').onclick = () => { const u = URL.createObjectURL(new Blob([serialize(store.data)], { type: 'application/json' })); const a = document.createElement('a'); a.href = u; a.download = 'devops-by-doing-progress.json'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); $('#msg').textContent = 'Exported to your downloads.'; };
+  $('#imp').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const d = f.size > LIMITS.bytes ? null : deserialize(await f.text().catch(() => ''), store.known, store.lessons); if (!d) { $('#msg').textContent = 'That is not a progress file from this site. Nothing was changed.'; return; } store.replace(d); progress(`Imported. ${Object.keys(d.lessons).length} lessons and ${count(ALL)} labs are done.`); };
   let sure = false;
   $('#wipe').onclick = (e) => { if (!sure) { sure = true; e.currentTarget.textContent = 'Click again to clear'; return; } store.replace(empty()); progress('Everything was cleared.'); };
 }

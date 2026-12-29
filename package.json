@@ -1,7 +1,7 @@
 {
-  "name": "drydock-devops-playground",
+  "name": "devops-by-doing",
   "version": "1.0.0",
-  "description": "Drydock: hands-on DevOps labs and incident drills in the browser",
+  "description": "DevOps by Doing: hands-on DevOps labs and incident drills in the browser",
   "private": true,
   "type": "module",
   "scripts": {
