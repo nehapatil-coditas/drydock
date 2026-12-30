@@ -20,6 +20,7 @@ const zoneId = (z) => `euw1-az${(z.codePointAt(z.length - 1) - 96) || 1}`;
 const longId = (prefix, s) => prefix + BigInt(`0x${hash(s)}`).toString(36).toUpperCase().slice(0, 17).padEnd(17, 'A');
 export const user = (x) => ({ Path: '/', UserName: x.attrs.name, UserId: longId('AIDA', `user/${x.attrs.name}`), Arn: `arn:aws:iam::${ACCOUNT}:user/${x.attrs.name}`, CreateDate: iso(x.at) });
 export const role = (x) => ({ Path: '/', RoleName: x.attrs.name, RoleId: longId('AROA', `role/${x.attrs.name}`), Arn: `arn:aws:iam::${ACCOUNT}:role/${x.attrs.name}`, CreateDate: iso(x.at), AssumeRolePolicyDocument: x.trust });
+export const policyDoc = (w, name, arn, at, id) => ({ PolicyName: name.split('/').pop(), PolicyId: longId('ANPA', id ?? arn), Arn: arn, Path: name.includes('/') ? `/${name.slice(0, name.lastIndexOf('/') + 1)}` : '/', DefaultVersionId: 'v1', AttachmentCount: Object.values(w.cloud).filter((x) => x.managed?.includes(arn.startsWith(`arn:aws:iam::${ACCOUNT}:`) ? arn : name)).length, PermissionsBoundaryUsageCount: 0, IsAttachable: true, CreateDate: iso(at), UpdateDate: iso(at) });
 export const identity = (name) => ({ UserId: longId('AIDA', `user/${name}`), Account: ACCOUNT, Arn: `arn:aws:iam::${ACCOUNT}:user/${name}` });
 
 // ---- S3

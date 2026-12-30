@@ -19,7 +19,10 @@ export const dirname = (p) => p.slice(0, p.lastIndexOf('/')) || '/';
 export const basename = (p) => p.slice(p.lastIndexOf('/') + 1);
 
 export function globToRe(g) {
-  return new RegExp('^' + g.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]') + '$');
+  const plain = (s) => s.replace(/[.+^${}()|\\[\]]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]');
+  // A set such as [a-z] or [!0-9]. Brackets that do not form a set are ordinary characters.
+  const src = g.split(/(\[!?[^\]/]+\])/).map((s, i) => (i % 2 ? `[${s.slice(1, -1).replace(/^!/, '^').replace(/[\\[]/g, '\\$&')}]` : plain(s))).join('');
+  try { return new RegExp(`^${src}$`); } catch { return new RegExp(`^${plain(g)}$`); }
 }
 
 export class VFS {

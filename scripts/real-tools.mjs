@@ -32,14 +32,14 @@ const docker = async () => {
     return [/Usage:\s+(.*)/.exec(t)[1], pack(flags)];
   };
   const groups = await all(words('network volume system container image compose'), async (g) => commands(await run('docker', g, '--help')).join(' '));
-  const names = [...words('run ps logs stop kill start restart rm rmi exec inspect history tag login push pull build images stats top version compose'), ...['network ls', 'network create', 'network inspect', 'network connect', 'network disconnect', 'network rm', 'network prune', 'volume ls', 'volume create', 'volume inspect', 'volume rm', 'volume prune', 'system df', 'system prune', 'container ls', 'container prune', 'image ls', 'image rm', 'image prune'], ...words('up down ps logs exec build restart config').map((x) => `compose ${x}`)];
+  const names = [...words('run create ps logs stop kill start restart rm rmi exec inspect history tag login push pull build images stats top version compose'), ...['network ls', 'network create', 'network inspect', 'network connect', 'network disconnect', 'network rm', 'network prune', 'volume ls', 'volume create', 'volume inspect', 'volume rm', 'volume prune', 'system df', 'system prune', 'container ls', 'container prune', 'image ls', 'image rm', 'image prune'], ...words('up down ps logs exec build restart config').map((x) => `compose ${x}`)];
   return { all: [...new Set(top)].join(' '), groups, cmd: await all(names, one) };
 };
 
 const kubectl = async () => {
   const read = (t) => { const flags = []; for (const m of t.matchAll(/^\s+(?:-(\w), )?--([\w-]+)=(.*):$/gm)) flag(flags, m[1], m[2], ['dry-run', 'cascade'].includes(m[2]) ? '?' : /^(true|false)$/.test(m[3]) ? '' : '='); return pack(flags); };
   const commands = (t) => [...t.matchAll(/^ {2}([a-z][\w-]*) {2,}\S/gm)].map((m) => m[1]);
-  const names = [...words('get describe logs apply create delete scale rollout set expose exec run edit patch label taint cordon uncordon drain top port-forward autoscale config explain diff version cluster-info api-resources wait'), 'create job', 'create cronjob', 'create ingress', 'create service', 'create service clusterip', 'create service nodeport', 'create service loadbalancer', 'create service externalname', 'create deployment', 'create configmap', 'create secret', 'create secret generic', 'create secret tls', 'create secret docker-registry', 'create namespace', 'rollout status', 'rollout history', 'rollout undo', 'rollout restart', 'rollout pause', 'rollout resume', 'set image', 'set env', 'set resources', 'config set-context', 'config current-context', 'config view', 'config use-context', 'config get-contexts', 'top pod', 'top node'];
+  const names = [...words('get describe logs apply create replace delete scale rollout set expose exec run edit patch label taint cordon uncordon drain top port-forward autoscale config explain diff version cluster-info api-resources wait'), 'create job', 'create cronjob', 'create ingress', 'create service', 'create service clusterip', 'create service nodeport', 'create service loadbalancer', 'create service externalname', 'create deployment', 'create configmap', 'create secret', 'create secret generic', 'create secret tls', 'create secret docker-registry', 'create namespace', 'rollout status', 'rollout history', 'rollout undo', 'rollout restart', 'rollout pause', 'rollout resume', 'set image', 'set env', 'set resources', 'set selector', 'config set-context', 'config current-context', 'config view', 'config use-context', 'config get-contexts', 'top pod', 'top node'];
   const texts = await all(names, (n) => run('kubectl', ...n.split(' '), '--help'));
   return { all: commands(await run('kubectl', '--help')).join(' '), global: read(await run('kubectl', 'options')), groups: Object.fromEntries(words('create rollout set config top').map((g) => [g, commands(texts[g]).join(' ')])), cmd: Object.fromEntries(names.map((n) => [n, read(texts[n])])) };
 };
@@ -83,7 +83,7 @@ const terraform = async () => {
     for (const m of t.matchAll(/^ {2}-([a-z][\w-]*)(=(\S+)| ['"]\S+)?/gm)) flags.push(m[1] + (m[2] && !/^(true|false)$/.test(m[3] ?? '') ? '=' : ''));
     return pack(flags);
   };
-  const names = [...words('init fmt validate plan apply destroy output show refresh import force-unlock version workspace state'), 'state list', 'state show', 'state rm', 'state mv'];
+  const names = [...words('init fmt validate plan apply destroy output show refresh import force-unlock providers version workspace state'), 'state list', 'state show', 'state rm', 'state mv'];
   const help = await run('terraform', '-help');
   const cmd = await all(names, one);
   // Their help says: the same options as plan, or as apply.

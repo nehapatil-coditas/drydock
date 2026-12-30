@@ -9,7 +9,8 @@ const bad = (m) => fail(`query failed: bad_data: parse error: ${m}`);
 const AGG = { sum: (v) => v.reduce((a, b) => a + b, 0), avg: (v) => v.reduce((a, b) => a + b, 0) / v.length, max: (v) => Math.max(...v), min: (v) => Math.min(...v), count: (v) => v.length };
 const RANGE = ['rate', 'irate', 'increase', 'avg_over_time', 'max_over_time'];
 
-export function parseQL(src) {
+export function parseQL(text) {
+  const src = text.trim();
   const re = /\s*(?:("(?:[^"\\]|\\.)*"|'[^']*')|(\[\d+[smhd]\])|(\d+(?:\.\d+)?(?:e-?\d+)?)|([A-Za-z_:][\w:]*)|(=~|!~|!=|==|>=|<=|[-+*/(){},=<>]))/y;
   const t = [];
   let pos = 0;
@@ -116,7 +117,7 @@ export function checkRules(text) {
       if (!r.expr) return { err: `group "${g.name}", "${r.alert ?? r.record}": field 'expr' must be set` };
       try { parseQL(String(r.expr)); } catch (e) { return { err: `"${r.alert ?? r.record}": could not parse expression: ${e.message}` }; }
       if (r.for && !/^\d+(ms|s|m|h|d)$/.test(r.for)) return { err: `"${r.alert}": not a valid duration string: "${r.for}"` };
-      rules.push({ name: r.alert ?? r.record, expr: String(r.expr), for: r.for, labels: r.labels ?? {}, annotations: r.annotations ?? {} });
+      rules.push({ group: g.name, name: r.alert ?? r.record, expr: String(r.expr), for: r.for, labels: r.labels ?? {}, annotations: r.annotations ?? {} });
     }
   }
   return { rules };
@@ -124,6 +125,26 @@ export function checkRules(text) {
 
 export function firing(w) {
   return w.alerts.rules.flatMap((r) => { let v; try { v = query(w, r.expr); } catch { return []; } return (Array.isArray(v) ? v : []).map((s) => ({ name: r.name, labels: { ...s.labels, ...r.labels }, summary: r.annotations.summary ?? '', v: s.v })); });
+}
+
+// The HTTP API, which answers with JSON. Dashboards ask Prometheus in the same way.
+const number = (v) => (Number.isNaN(v) ? 'NaN' : v === Infinity ? '+Inf' : String(v));
+export function promHttp(w, req) {
+  const q = new URLSearchParams(req.query ?? '');
+  const say = (code, x) => ({ code, body: `${JSON.stringify(x)}\n` });
+  const good = (data) => say(200, { status: 'success', data });
+  const labels = (a) => ({ alertname: a.name, ...a.labels });
+  const alert = (a) => ({ labels: labels(a), annotations: a.summary ? { summary: a.summary } : {}, state: 'firing', activeAt: w.now().toISOString(), value: a.v.toExponential().replace(/e([+-])(\d)$/, 'e$10$2') });
+  if (req.path === '/api/v1/query') {
+    const at = w.now().getTime() / 1000;
+    try {
+      const v = query(w, q.get('query') ?? '');
+      return good(Array.isArray(v) ? { resultType: 'vector', result: v.map((s) => ({ metric: { ...(s.name ? { __name__: s.name } : {}), ...s.labels }, value: [at, number(s.v)] })) } : { resultType: 'scalar', result: [at, number(v)] });
+    } catch (e) { if (!(e instanceof CmdError)) throw e; return say(400, { status: 'error', errorType: 'bad_data', error: `invalid parameter "query": ${e.message.replace('query failed: bad_data: ', '')}` }); }
+  }
+  if (req.path === '/api/v1/alerts') return good({ alerts: firing(w).map(alert) });
+  if (req.path === '/api/v1/rules') return good({ groups: w.alerts.rules.length ? [{ name: w.alerts.rules[0].group, file: `${RULE_DIR}/${w.alerts.rules[0].file}`, rules: w.alerts.rules.map((r) => { const alerts = firing(w).filter((a) => a.name === r.name).map(alert); return { state: alerts.length ? 'firing' : 'inactive', name: r.name, query: r.expr.trim(), labels: r.labels, annotations: r.annotations, alerts, health: 'ok', type: 'alerting' }; }) }] : [] });
+  return null;
 }
 
 const RULE_DIR = '/etc/prometheus/rules';
@@ -141,7 +162,7 @@ export const prom = {
   },
   'prom-reload': ({ w }) => {
     const rules = [];
-    for (const n of w.fs.exists(RULE_DIR) ? w.fs.list(RULE_DIR).filter((x) => /\.ya?ml$/.test(x)) : []) { const c = checkRules(w.fs.get(`${RULE_DIR}/${n}`).c); if (c.err) fail(`failed to reload config: ${n}: ${c.err}`); rules.push(...c.rules); }
+    for (const n of w.fs.exists(RULE_DIR) ? w.fs.list(RULE_DIR).filter((x) => /\.ya?ml$/.test(x)) : []) { const c = checkRules(w.fs.get(`${RULE_DIR}/${n}`).c); if (c.err) fail(`failed to reload config: ${n}: ${c.err}`); rules.push(...c.rules.map((r) => ({ ...r, file: n }))); }
     w.alerts.rules = rules;
     return '';
   },

@@ -203,7 +203,7 @@ export const ci = {
     });
     return out.length ? { out: `${out.join('\n')}\n\n${out.length} problem(s)`, code: 1 } : '';
   },
-  gh({ w, args }) {
+  gh({ w, args, stdin }) {
     const { f, _ } = getopt(args, 'b body t title B base H head m L');
     const [g, v, a] = _;
     const runs = w.ci.runs;
@@ -217,7 +217,7 @@ export const ci = {
       if (f.log || f['log-failed']) return run.jobs.flatMap((j) => j.steps.filter((s) => (f.log ? s.status !== 'skipped' : s.status === 'failure')).map((s) => `--- ${j.name} / ${s.name}\n${s.log}`)).join('\n\n') || 'No failed steps.';
       return `${mark[run.status]} ${run.branch} ${run.name} #${run.id} (${run.event}, ${run.sha.slice(0, 7)})\n\nJOBS\n${run.jobs.map((j) => `${mark[j.status]} ${j.name}${j.status === 'skipped' ? ' (skipped)' : ''}\n${j.steps.map((s) => `  ${mark[s.status]} ${s.name}`).join('\n')}`).join('\n')}\n${run.status === 'failure' ? `\nTo see what failed: gh run view ${run.id} --log-failed` : ''}`;
     }
-    if (g === 'secret') { if (v === 'set') { w.ci.secrets[a ?? fail('secret name is required')] = f.b ?? f.body ?? fail('pass the value with --body'); return `Set Actions secret ${a}`; } return table([['NAME'], ...Object.keys(w.ci.secrets).map((k) => [k])]); }
+    if (g === 'secret') { if (v === 'set') { w.ci.secrets[a ?? fail('secret name is required')] = f.b ?? f.body ?? (stdin?.trim() || fail('pass the value with --body')); return `Set Actions secret ${a}`; } return table([['NAME'], ...Object.keys(w.ci.secrets).map((k) => [k])]); }
     if (g === 'pr') {
       const { r } = findRepo(w) ?? fail('fatal: not a git repository', 128);
       const rem = w.remotes[r.url];

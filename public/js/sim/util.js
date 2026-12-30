@@ -5,6 +5,7 @@ export const COMMANDS = {};
 
 // A running service keeps the port it started with. Edits to its configuration count after a restart or reload.
 export function servicePort(w, s) { return s.state === 'active' && s.bound ? s.bound : configPort(w, s); }
+export function readConfig(w, s) { s.bound = configPort(w, s); if (s.upstream) s.conf = w.fs.get(s.upstream.file)?.c ?? ''; }
 export function configPort(w, s) {
   if (!s.portFrom) return s.port;
   const m = new RegExp(s.portFrom.re, 'm').exec(w.fs.get(s.portFrom.file)?.c ?? '');

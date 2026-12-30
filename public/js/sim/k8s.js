@@ -2,6 +2,7 @@
 import { absent } from './guard.js';
 import * as yaml from '../../vendor/js-yaml.mjs';
 import { amount, cronDue, decode, explain, invalid, parseDocs, sameValue, toYaml, wordInvalid } from './manifest.js';
+import { jsonpath, goTemplate, columns } from './template.js';
 import * as make from './k8s-make.js';
 import { describe, jobState, rows } from './k8s-print.js';
 import { getopt } from './shell.js';
@@ -14,7 +15,7 @@ const fail = (m, code = 1) => { const e = new CmdError(m, code); e.raw = true; t
 const KINDS = {
   Pod: ['pods', 'pod', 'po'], Deployment: ['deployments', 'deployment', 'deploy'], ReplicaSet: ['replicasets', 'replicaset', 'rs'], Service: ['services', 'service', 'svc'],
   ConfigMap: ['configmaps', 'configmap', 'cm'], Secret: ['secrets', 'secret'], Namespace: ['namespaces', 'namespace', 'ns'], Node: ['nodes', 'node', 'no'], Ingress: ['ingresses', 'ingress', 'ing'],
-  NetworkPolicy: ['networkpolicies', 'networkpolicy', 'netpol'], PersistentVolumeClaim: ['persistentvolumeclaims', 'persistentvolumeclaim', 'pvc'], Event: ['events', 'event', 'ev'], Endpoints: ['endpoints', 'ep'],
+  NetworkPolicy: ['networkpolicies', 'networkpolicy', 'netpol'], PersistentVolumeClaim: ['persistentvolumeclaims', 'persistentvolumeclaim', 'pvc'], Event: ['events', 'event', 'ev'], Endpoints: ['endpoints', 'ep'], EndpointSlice: ['endpointslices', 'endpointslice'],
   Job: ['jobs', 'job'], CronJob: ['cronjobs', 'cronjob', 'cj'], PersistentVolume: ['persistentvolumes', 'persistentvolume', 'pv'], StorageClass: ['storageclasses', 'storageclass', 'sc'],
 };
 // Real kinds that this site does not run.
@@ -23,7 +24,7 @@ const OTHER = {
   Role: ['rbac.authorization.k8s.io/v1', 'roles'], RoleBinding: ['rbac.authorization.k8s.io/v1', 'rolebindings'], ClusterRole: ['rbac.authorization.k8s.io/v1', 'clusterroles'], ClusterRoleBinding: ['rbac.authorization.k8s.io/v1', 'clusterrolebindings'], PodDisruptionBudget: ['policy/v1', 'poddisruptionbudgets', 'pdb'], IngressClass: ['networking.k8s.io/v1', 'ingressclasses'], EndpointSlice: ['discovery.k8s.io/v1', 'endpointslices'], PriorityClass: ['scheduling.k8s.io/v1', 'priorityclasses', 'pc'], CustomResourceDefinition: ['apiextensions.k8s.io/v1', 'customresourcedefinitions', 'crd'],
 };
 const notHere = (kind) => fail(`simulator: ${kind} is a real kind, but this site does not simulate it.`);
-const API = { Deployment: 'apps/v1', ReplicaSet: 'apps/v1', Ingress: 'networking.k8s.io/v1', NetworkPolicy: 'networking.k8s.io/v1', Job: 'batch/v1', CronJob: 'batch/v1', StorageClass: 'storage.k8s.io/v1' };
+const API = { Deployment: 'apps/v1', ReplicaSet: 'apps/v1', Ingress: 'networking.k8s.io/v1', NetworkPolicy: 'networking.k8s.io/v1', Job: 'batch/v1', CronJob: 'batch/v1', StorageClass: 'storage.k8s.io/v1', EndpointSlice: 'discovery.k8s.io/v1' };
 const CLUSTERED = new Set(['Namespace', 'Node', 'PersistentVolume', 'StorageClass']);
 const kindOf = (s) => {
   const x = (s ?? '').toLowerCase().split('.')[0];
@@ -41,6 +42,8 @@ export function newCluster(o = {}) {
 const key = (kind, ns, name) => `${kind}/${CLUSTERED.has(kind) ? '' : ns}/${name}`;
 const get = (k, kind, ns, name) => k.objs[key(kind, ns, name)];
 const list = (k, kind, ns) => Object.values(k.objs).filter((o) => o.kind === kind && (!ns || o.metadata.namespace === ns));
+// A selector as in a NetworkPolicy: every label and every expression must fit. An empty one fits everything.
+const fits = (sel, labels = {}) => Object.entries(sel?.matchLabels ?? {}).every(([a, b]) => labels[a] === String(b)) && (sel?.matchExpressions ?? []).every((e) => ({ In: () => (e.values ?? []).includes(labels[e.key]), NotIn: () => !(e.values ?? []).includes(labels[e.key]), Exists: () => e.key in labels, DoesNotExist: () => !(e.key in labels) }[e.operator]?.() ?? false));
 const match = (sel, labels) => !!sel && Object.entries(sel).every(([a, b]) => labels?.[a] === String(b));
 const memMi = (s) => (s == null ? null : parseFloat(s) * ({ Ki: 1 / 1024, Mi: 1, Gi: 1024, M: 0.954, G: 954 }[/[A-Za-z]+$/.exec(s)?.[0]] ?? 1 / 1048576));
 const cpuM = (s) => (s == null ? null : String(s).endsWith('m') ? parseFloat(s) : parseFloat(s) * 1000);
@@ -79,7 +82,7 @@ function checkKind(o, file, check) {
   if (lost('kind')) return { err: `error: unable to decode "${file}": Object 'Kind' is missing in '${JSON.stringify(o)}'` };
   if (OTHER[o.kind]?.[0] === o.apiVersion) return { err: `simulator: ${o.kind} is a real kind, but this site does not simulate it.` };
   if (!KINDS[o.kind] || (API[o.kind] ?? 'v1') !== o.apiVersion) return { err: `error: resource mapping not found for name: "${o.metadata?.name ?? ''}" namespace: "${o.metadata?.namespace ?? ''}" from "${file}": no matches for kind "${o.kind}" in version "${o.apiVersion ?? ''}"\nensure CRDs are installed first` };
-  if (['Node', 'Event', 'Endpoints', 'ReplicaSet', 'PersistentVolume', 'StorageClass'].includes(o.kind)) return { err: `simulator: creating a ${o.kind} is real Kubernetes, but this site does not simulate it.` };
+  if (['Node', 'Event', 'Endpoints', 'EndpointSlice', 'ReplicaSet', 'PersistentVolume', 'StorageClass'].includes(o.kind)) return { err: `simulator: creating a ${o.kind} is real Kubernetes, but this site does not simulate it.` };
   return { o };
 }
 
@@ -402,7 +405,7 @@ function inside(w, p, env, run) {
   const child = w.child(seed, { user: 'root', host: p.name, cwd: '/', env: { PATH: '/usr/bin:/bin', HOSTNAME: p.name, HOME: '/root', ...env } });
   child.origin = { kind: 'pod', name: p.name, ns: p.ns, labels: p.labels };
   const before = new Set(Object.keys(child.fs.nodes));
-  const r = run(child);
+  const r = w.keepPlace(child, run);
   const layer = { ...p.layer };
   const now = {};
   for (const m of mounts) now[m.path] = {};
@@ -465,10 +468,11 @@ function findService(w, host, ns) {
 }
 export const target = (sp, pod) => { const t = sp.targetPort ?? sp.port; return typeof t === 'string' ? pod?.spec.containers[0].ports?.find((x) => x.name === t)?.containerPort ?? null : t; };
 
-function allowed(w, from, to) {
-  const pol = list(w.k8s, 'NetworkPolicy', to.ns).filter((n) => match(n.spec.podSelector?.matchLabels ?? {}, to.labels) && (n.spec.policyTypes ?? ['Ingress']).includes('Ingress'));
+function allowed(w, from, to, port) {
+  const pol = list(w.k8s, 'NetworkPolicy', to.ns).filter((n) => fits(n.spec.podSelector, to.labels) && (n.spec.policyTypes ?? ['Ingress']).includes('Ingress'));
   if (!pol.length) return true;
-  return pol.some((n) => (n.spec.ingress ?? []).some((r) => !r.from || r.from.some((f) => f.podSelector && from && from.ns === to.ns && match(f.podSelector.matchLabels ?? {}, from.labels))));
+  const open = (r) => !r.ports?.length || r.ports.some((p) => { if ((p.protocol ?? 'TCP') !== 'TCP') return false; if (p.port == null) return true; const n = typeof p.port === 'string' ? target({ targetPort: p.port }, to) : p.port; return p.endPort ? port >= n && port <= p.endPort : n === port; });
+  return pol.some((n) => (n.spec.ingress ?? []).some((r) => open(r) && (!r.from?.length || r.from.some((f) => f.podSelector && !f.namespaceSelector && from && from.ns === to.ns && fits(f.podSelector, from.labels)))));
 }
 
 function hitService(w, r, port, from, host) {
@@ -476,7 +480,7 @@ function hitService(w, r, port, from, host) {
   if (!r.s.spec.ports.some((x) => x.port === port)) return { err: `Failed to connect to ${host} port ${port}: Connection timed out`, exit: 28 };
   if (!r.eps.length) return refused;
   const pod = r.eps[w.tick % r.eps.length];
-  if (!allowed(w, from, pod)) return { err: `Failed to connect to ${host} port ${port}: Connection timed out`, exit: 28 };
+  if (!allowed(w, from, pod, r.port(port))) return { err: `Failed to connect to ${host} port ${port}: Connection timed out`, exit: 28 };
   if (r.port(port) !== pod.port) return refused;
   return { code: pod.code ?? 200, body: pod.body ?? 'ok\n' };
 }
@@ -505,7 +509,7 @@ export function k8sHttp(w, req, origin) {
     const self = w.k8s.pods.find((p) => p.name === origin.name && p.ns === origin.ns) ?? { ns: origin.ns, labels: origin.labels ?? {} };
     if (req.host === 'localhost' || req.host === '127.0.0.1') return self.port === req.port ? { code: self.code ?? 200, body: self.body ?? 'ok\n' } : { err: `Failed to connect to ${req.host} port ${req.port}: Connection refused`, exit: 7 };
     const direct = w.k8s.pods.find((p) => p.ip === req.host);
-    if (direct) return !allowed(w, self, direct) ? { err: `Failed to connect to ${req.host} port ${req.port}: Connection timed out`, exit: 28 } : direct.port === req.port ? { code: direct.code ?? 200, body: direct.body ?? 'ok\n' } : { err: `Failed to connect to ${req.host} port ${req.port}: Connection refused`, exit: 7 };
+    if (direct) return !allowed(w, self, direct, req.port) ? { err: `Failed to connect to ${req.host} port ${req.port}: Connection timed out`, exit: 28 } : direct.port === req.port ? { code: direct.code ?? 200, body: direct.body ?? 'ok\n' } : { err: `Failed to connect to ${req.host} port ${req.port}: Connection refused`, exit: 7 };
     const r = findService(w, req.host, self.ns);
     return r ? hitService(w, r, req.port, self, req.host) : { err: `Could not resolve host: ${req.host}`, exit: 6 };
   }
@@ -549,6 +553,7 @@ function items(w, kind, ns, name, sel) {
   else if (kind === 'StorageClass') r = [{ apiVersion: 'storage.k8s.io/v1', kind, metadata: { name: 'standard' }, provisioner: 'k8s.io/minikube-hostpath' }];
   else if (kind === 'Event') r = k.events.filter((e) => !ns || e.ns === ns);
   else if (kind === 'Endpoints') r = list(k, 'Service', ns);
+  else if (kind === 'EndpointSlice') r = list(k, 'Service', ns).map((s) => ({ ...s, kind, metadata: { ...s.metadata, name: `${s.metadata.name}-${hash(s.metadata.name).slice(0, 5)}`, labels: { 'kubernetes.io/service-name': s.metadata.name } } }));
   else if (kind === 'ReplicaSet') r = list(k, 'Deployment', ns).flatMap((d) => d.status.sets.map((s) => { const ps = k.pods.filter((p) => p.owner === `${d.metadata.name}-${s.h}`); return { kind, metadata: { name: `${d.metadata.name}-${s.h}`, namespace: d.metadata.namespace, labels: s.template.metadata.labels }, since: s.since, n: ps.length, ready: ps.filter((p) => p.ready).length }; }));
   else r = list(k, kind, ns);
   const nm = (o) => (kind === 'PersistentVolume' ? o.pv : o.metadata?.name ?? o.name);
@@ -622,6 +627,21 @@ export const k8s = {
       const r = applyObj(w, o, ns, { create: true, quick: verb === 'create' && o.kind !== 'Pod' ? `failed to create ${o.kind.toLowerCase()}: ` : '' });
       return (out && make.show(o, out, short(o.kind))) || r;
     };
+    const remove = (kind, name, space) => {
+      const o = items(w, kind, space, name)[0];
+      if (['PersistentVolume', 'StorageClass', 'Node', 'Event', 'Endpoints', 'EndpointSlice', 'ReplicaSet'].includes(kind)) fail(`simulator: deleting a ${kind} is real, but this site does not simulate it.`);
+      if (kind === 'Pod') k.pods = k.pods.filter((p) => p !== o);
+      else if (kind === 'Namespace') { k.namespaces = k.namespaces.filter((n) => n !== name); for (const id of Object.keys(k.objs)) if (k.objs[id].metadata.namespace === name) delete k.objs[id]; }
+      else if (kind === 'Job') dropJob(k, o);
+      else if (kind === 'PersistentVolumeClaim') o.term = true;
+      else {
+        delete k.objs[key(kind, space, name)];
+        if (kind === 'Deployment') k.pods = k.pods.filter((p) => !(p.deploy === name && p.ns === space));
+        if (kind === 'CronJob') jobsOf(k, o).forEach((j) => dropJob(k, j));
+      }
+      delete k.applied?.[key(kind, space, name)];
+      return DELETED(kind, name, space);
+    };
     switch (verb) {
       case undefined: case 'help': return 'Modelled here: get describe logs apply create delete scale rollout set expose exec run edit patch label cordon uncordon drain top port-forward autoscale config explain';
       case 'version': return 'Client Version: v1.36.1 (simulated)\nServer Version: v1.36.1';
@@ -662,9 +682,21 @@ export const k8s = {
             const root = names.length === 1 ? objs[0] : { apiVersion: 'v1', kind: 'List', items: objs };
             if (out === 'yaml') parts.push(toYaml(root));
             else if (out === 'json') parts.push(`${JSON.stringify(root, null, 4)}\n`);
-            else if (out.startsWith('jsonpath')) parts.push(jsonpath(out.slice(9).replace(/^['"]|['"]$/g, ''), root));
+            else if (/^jsonpath(-as-json|-file)?(=|$)/.test(out)) { if (!out.startsWith('jsonpath=')) fail(out === 'jsonpath' ? 'error: template format specified but no template given' : absent(`kubectl get -o ${out.split('=')[0]}`)); parts.push(jsonpath(out.slice(9), root)); }
+            else if (/^(go-)?template=/.test(out)) parts.push(goTemplate(out.slice(out.indexOf('=') + 1), root));
+            else if (out === 'go-template' || out === 'template') parts.push(goTemplate(f.template ?? fail('error: template format specified but no template given'), root));
+            else if (out.startsWith('custom-columns=')) { const t = columns(out.slice(15), objs); parts.push(table(f['no-headers'] ? t.slice(1) : t)); }
             else fail(`error: unable to match a printer suitable for the output format "${out}"`);
             continue;
+          }
+          if ((f.w || f.watch) && kinds.length === 1 && rows(w, kind, found, false)) {
+            // Prints a line each time something changes, and stops when it has been quiet for a while.
+            const shown = new Map();
+            const lines = [rows(w, kind, found, out === 'wide')[0]];
+            const look = () => { let some = false; const now = names.length ? items(w, kind, scope, null).filter((o) => names.includes(o.metadata?.name ?? o.name)) : items(w, kind, scope, null, f.l ?? f.selector); rows(w, kind, now, out === 'wide').slice(1).forEach((x) => { const what = x.filter((_, i) => !['AGE', 'DURATION'].includes(lines[0][i])).join(); if (shown.get(x[0]) !== what) { shown.set(x[0], what); lines.push(x); some = true; } }); return some; };
+            look();
+            for (let i = 0, quiet = 0; i < 30 && quiet < 6; i++) { w.pass(1); quiet = look() ? 0 : quiet + 1; }
+            return { out: lines.length > 1 ? table(lines) : '', err: 'simulator: nothing changes any more, so the watch ends here. The real one goes on until you press Ctrl+C.', code: 0 };
           }
           if (!found.length) { if (kinds.length === 1) return { err: scope ? `No resources found in ${scope} namespace.` : 'No resources found' }; continue; }
           const t = rows(w, kind, found, out === 'wide');
@@ -686,6 +718,22 @@ export const k8s = {
         });
         return lines.slice(-(Number(f.tail) || 500)).join('\n');
       }
+      case 'replace': return each((d) => {
+        const { kind, metadata: m = {} } = d.o;
+        const space = CLUSTERED.has(kind) ? undefined : m.namespace ?? ns;
+        const missing = (e) => { const x = new CmdError(e.message.replace('(NotFound): ', `(NotFound): error when replacing "${d.file}": `), 1); x.raw = true; throw x; };
+        if (f.force) {
+          let said = '';
+          if (!dry) try { said = `${remove(kind, m.name, space ?? '')}\n`; } catch (e) { if (!/NotFound/.test(e.message)) throw e; }
+          const r = put(d, { create: true });
+          return { ...r, text: `${said}${r.text.replace(/ created/, ' replaced')}` };
+        }
+        try { items(w, kind, space, m.name); } catch (e) { missing(e); }
+        if (kind === 'Pod') { const p = k.pods.find((x) => x.name === m.name && x.ns === space); if (p && d.o.spec?.containers?.some((c, i) => JSON.stringify({ ...c, image: 0 }) !== JSON.stringify({ ...p.spec.containers[i], image: 0 }))) fail(`The Pod "${m.name}" is invalid: spec: Forbidden: pod updates may not change fields other than \`spec.containers[*].image\`,\`spec.initContainers[*].image\`,\`spec.activeDeadlineSeconds\`,\`spec.tolerations\` (only additions to existing tolerations),\`spec.terminationGracePeriodSeconds\` (allow it to be set to 1 if it was previously negative)`); }
+        (k.applied ??= {})[key(kind, space, m.name)] = true;
+        const r = put(d, { declared: true, verb: 'replacing' });
+        return { ...r, text: r.text.replace(/ (configured|unchanged|created)( \(|$)/, ' replaced$2') };
+      }, 'error: no objects passed to replace');
       case 'apply': return each((d) => put(d, { declared: true }), 'error: no objects passed to apply');
       case 'diff': {
         let text = '';
@@ -737,21 +785,7 @@ export const k8s = {
         return fail(absent(`kubectl create ${kd}`));
       }
       case 'delete': {
-        const drop = (kind, name, space) => {
-          const o = items(w, kind, space, name)[0];
-          if (['PersistentVolume', 'StorageClass', 'Node', 'Event', 'Endpoints', 'ReplicaSet'].includes(kind)) fail(`simulator: deleting a ${kind} is real, but this site does not simulate it.`);
-          if (kind === 'Pod') k.pods = k.pods.filter((p) => p !== o);
-          else if (kind === 'Namespace') { k.namespaces = k.namespaces.filter((n) => n !== name); for (const id of Object.keys(k.objs)) if (k.objs[id].metadata.namespace === name) delete k.objs[id]; }
-          else if (kind === 'Job') dropJob(k, o);
-          else if (kind === 'PersistentVolumeClaim') o.term = true;
-          else {
-            delete k.objs[key(kind, space, name)];
-            if (kind === 'Deployment') k.pods = k.pods.filter((p) => !(p.deploy === name && p.ns === space));
-            if (kind === 'CronJob') jobsOf(k, o).forEach((j) => dropJob(k, j));
-          }
-          delete k.applied?.[key(kind, space, name)];
-          return DELETED(kind, name, space);
-        };
+        const drop = remove;
         const missing = (e, file) => { if (!/NotFound/.test(e.message)) throw e; const x = new CmdError(e.message.replace('(NotFound): ', `(NotFound): ${file ? `error when deleting "${file}": ` : ''}`), 1); x.raw = true; if (f['ignore-not-found']) return { text: '' }; throw x; };
         if (f.f || f.filename) return each((d) => { try { return { text: drop(d.o.kind, d.o.metadata?.name, d.o.metadata?.namespace ?? ns) }; } catch (e) { return missing(e, d.file); } }, 'error: no objects passed to delete');
         const pairs = r.some((x) => x.includes('/')) ? r.map((x) => [kindOf(x.split('/')[0]), x.split('/')[1]]) : (() => { const [kd, ...n] = r; const kinds = kd.split(',').map(kindOf); return kinds.flatMap((kind) => (n.length ? n : f.all || f.l || f.selector ? items(w, kind, ns, null, f.l ?? f.selector).map((o) => o.metadata?.name ?? o.name) : fail(NO_NAME)).map((x) => [kind, x])); })();
@@ -776,6 +810,16 @@ export const k8s = {
       }
       case 'set': {
         const [what, ...x] = r;
+        if (what === 'selector') {
+          const [kd, name] = x[0].includes('/') ? x.shift().split('/') : [x.shift(), x.shift()];
+          const kind = kindOf(kd);
+          if (!x.length) fail('error: selector is required');
+          const sel = Object.fromEntries(x.join(',').split(',').map((y) => { if (!/^[^=]+=[^=]*$/.test(y)) fail(`error: invalid label selector: ${y}`); return y.split('='); }));
+          const s = items(w, kind, ns, name ?? fail(NO_NAME))[0];
+          if (kind !== 'Service') fail(`error: cannot use \`set selector\` on ${KINDS[kind][0]}`);
+          if (!dry) s.spec.selector = sel;
+          return `service/${name} selector updated${dry ? ` (${dry === 'server' ? 'server ' : ''}dry run)` : ''}`;
+        }
         if (!x[0]?.includes('/') && x.length < 2) fail(NO_NAME);
         const ref = x[0].includes('/') ? x.shift() : `${x.shift()}/${x.shift()}`;
         if (!x.length && what !== 'resources') fail(what === 'image' ? 'error: at least one image update is required' : 'error: at least one environment variable must be provided');
@@ -801,12 +845,23 @@ export const k8s = {
         const labels = given ? Object.fromEntries(given.flatMap((x) => String(x).split(',')).map((x) => x.split('='))) : null;
         const cmd = tail.length ? tail : r.slice(1);
         const env = (all.env ?? []).map((x) => ({ name: x.split('=')[0], value: x.slice(x.indexOf('=') + 1) }));
-        if ((f.i || f.t || f.rm) && cmd.length && !dry) return podExec(w, { ns, name, labels: labels ?? { run: name }, spec: { containers: [{ name, image: f.image }] } }, cmd, null);
+        const asks = f.i || f.t || f.stdin || f.tty;
+        // Without a command, these images start a shell.
+        const does = cmd.length ? cmd : asks && /^(busybox|alpine|ubuntu|debian)(:|$)/.test(f.image) ? ['sh'] : [];
+        if ((asks || f.rm) && does.length && !dry) {
+          if (k.pods.some((p) => p.name === name && p.ns === ns)) fail(`Error from server (AlreadyExists): pods "${name}" already exists`);
+          // The files that a shell in this Pod makes stay until you leave it.
+          const p = w.inside?.pod ?? { ns, name, env: Object.fromEntries(env.map((x) => [x.name, x.value])), labels: labels ?? { run: name }, spec: { containers: [{ name, image: f.image }] } };
+          if (w.inside) w.inside.pod = p;
+          const say = podExec(w, p, /^curlimages\/curl/.test(f.image) && !/^(curl|sh|\/bin\/sh)$/.test(does[0]) ? ['curl', ...does] : does, ['kubectl', 'run', ...(dd >= 0 ? args.slice(0, dd) : args).filter((a) => a !== 'run'), '--']);
+          if (w.nest && f.rm) w.nest.bye = `${DELETED('Pod', name, ns)}\n`;
+          return say;
+        }
         if (f.restart && !['Always', 'OnFailure', 'Never'].includes(f.restart)) fail(`error: invalid restart policy: ${f.restart}`);
         return create(make.pod(name, f.image, { labels, env, port: Number(f.port) || 0, restart: f.restart, [f.command ? 'command' : 'args']: cmd }));
       }
       case 'edit': { const [kd, name] = splitRef(r); const o = items(w, kindOf(kd), ns, name)[0]; const p = `/tmp/kubectl-edit-${name}.yaml`; w.fs.nodes[p] = { t: 'f', m: 0o600, o: w.user, c: toYaml(clean(o)).replace(/^status:[\s\S]*/m, '') }; (k.applied ??= {})[key(kindOf(kd), ns, name)] = true; w.edit = { path: p, after: `kubectl apply -f ${p}` }; return `Opening ${kd}/${name}. Saving applies it to the cluster.`; }
-      case 'patch': { const [kd, name] = splitRef(r); const o = items(w, kindOf(kd), ns, name)[0]; const p = loadYaml(f.p ?? f.patch ?? fail('error: must specify --patch or --patch-file containing the contents of the patch'))[0]; const n = structuredClone(o); mergePatch(n, p); delete n.status; delete n.pv; delete n.term; delete n.owner; (k.applied ??= {})[key(o.kind, ns, name)] = true; applyObj(w, n, ns, { declared: true, file: 'patch' }); return `${short(o.kind)}/${name} patched`; }
+      case 'patch': { const [kd, name] = splitRef(r); const o = items(w, kindOf(kd), ns, name)[0]; const text = f.p ?? f.patch ?? (f['patch-file'] ? w.fs.read(w.path(f['patch-file'])) : fail('error: must specify --patch or --patch-file containing the contents of the patch')); const type = f.type ?? 'strategic'; if (!['json', 'merge', 'strategic'].includes(type)) fail(`error: --type must be one of [json merge strategic], not "${type}"`); const n = structuredClone(o); if (type === 'json') jsonPatch(n, text, `${short(o.kind)}/${name}`); else mergePatch(n, loadYaml(text)[0], type === 'merge'); if (JSON.stringify(n) === JSON.stringify(o)) return `${short(o.kind)}/${name} patched (no change)`; delete n.status; delete n.pv; delete n.term; delete n.owner; (k.applied ??= {})[key(o.kind, ns, name)] = true; applyObj(w, n, ns, { declared: true, file: 'patch' }); return `${short(o.kind)}/${name} patched`; }
       case 'label': { const [kd, name, ...kv] = splitRef(r); const kind = kindOf(kd); const o = kind === 'Node' ? k.nodes.find((n) => n.name === name) : items(w, kind, ns, name)[0]; const l = kind === 'Pod' || kind === 'Node' ? o.labels : (o.metadata.labels ??= {}); for (const x of kv) { if (x.endsWith('-')) { delete l[x.slice(0, -1)]; continue; } const [a, b] = x.split('='); if (a in l && l[a] !== b && !f.overwrite) fail(`error: '${a}' already has a value (${l[a]}), and --overwrite is false`); l[a] = b; } return `${short(kind)}/${name} labeled`; }
       case 'cordon': case 'uncordon': case 'drain': {
         const n = k.nodes.find((x) => x.name === r[0].replace('node/', '')) ?? fail(`Error from server (NotFound): nodes "${r[0]}" not found`);
@@ -824,7 +879,6 @@ export const k8s = {
 
 function podExec(w, p, cmd, nestArgv) {
   if (/^(\/bin\/)?(sh|bash)$/.test(cmd[0] ?? '') && cmd.length === 1) {
-    if (!nestArgv) fail('simulator: a shell in a throwaway pod is real, but this site does not simulate it. Give one command after --.');
     w.nest = { argv: nestArgv, label: p.name };
     return `You are now inside ${p.name}. Type exit to leave.`;
   }
@@ -833,23 +887,32 @@ function podExec(w, p, cmd, nestArgv) {
   return r;
 }
 
-function mergePatch(o, p) {
+// kubectl patch --type=json: a list of changes, each with a path such as /spec/replicas.
+function jsonPatch(o, text, name) {
+  let ops;
+  try { ops = JSON.parse(text); } catch { try { ops = yaml.load(text); } catch { ops = null; } }
+  if (!Array.isArray(ops)) fail(`error: unable to parse ${JSON.stringify(text)}: json: cannot unmarshal object into Go value of type jsonpatch.Patch`);
+  const no = () => fail('The request is invalid: the server rejected our request due to an error in our request');
+  for (const { op, path, value } of ops) {
+    const keys = String(path ?? '').split('/').slice(1).map((x) => x.replaceAll('~1', '/').replaceAll('~0', '~'));
+    const last = keys.pop() ?? no();
+    const at = keys.reduce((x, k) => (x && typeof x === 'object' && Object.hasOwn(x, k) ? x[k] : no()), o);
+    if (!at || typeof at !== 'object') no();
+    const there = Object.hasOwn(at, last);
+    if (op === 'add') { if (!Array.isArray(at)) at[last] = value; else if (last === '-') at.push(value); else if (Number(last) <= at.length) at.splice(Number(last), 0, value); else no(); }
+    else if (op === 'replace') { if (!there) no(); at[last] = value; }
+    else if (op === 'remove') { if (!there) no(); if (Array.isArray(at)) at.splice(Number(last), 1); else delete at[last]; }
+    else if (op === 'test') { if (JSON.stringify(at[last]) !== JSON.stringify(value)) no(); }
+    else if (op === 'move' || op === 'copy') fail(`simulator: "${op}" in a JSON patch is real, but this site does not simulate it.`);
+    else no();
+  }
+}
+function mergePatch(o, p, whole) {
   for (const [a, b] of Object.entries(p)) {
     if (b === null) delete o[a];
-    else if (Array.isArray(b) && Array.isArray(o[a]) && b.every((x) => x?.name)) for (const x of b) { const t = o[a].find((y) => y.name === x.name); if (t) mergePatch(t, x); else o[a].push(x); }
-    else if (b && typeof b === 'object' && !Array.isArray(b) && o[a] && typeof o[a] === 'object') mergePatch(o[a], b);
+    else if (!whole && Array.isArray(b) && Array.isArray(o[a]) && b.every((x) => x?.name)) for (const x of b) { const t = o[a].find((y) => y.name === x.name); if (t) mergePatch(t, x); else o[a].push(x); }
+    else if (b && typeof b === 'object' && !Array.isArray(b) && o[a] && typeof o[a] === 'object') mergePatch(o[a], b, whole);
     else o[a] = b;
   }
 }
 
-function jsonpath(expr, root) {
-  return expr.replace(/\{\.?([^}]*)\}/g, (m, p) => {
-    let cur = [root];
-    for (const t of p.match(/\[[^\]]+\]|(?:\\\.|[^.[])+/g) ?? []) {
-      if (t === '[*]') cur = cur.flat();
-      else if (t[0] === '[') cur = cur.map((c) => c?.[Number(t.slice(1, -1))]);
-      else cur = cur.map((c) => c?.[t.replaceAll('\\.', '.')]);
-    }
-    return cur.filter((x) => x != null).map((x) => (typeof x === 'object' ? JSON.stringify(x) : x)).join(' ');
-  });
-}

@@ -85,7 +85,7 @@ for (const [name, make, cases] of REAL) test(`${name}: wrong commands give the r
 });
 test('what is real but not simulated is called so, and never "not found"', () => {
   const w = lab('k8s-deploy');
-  for (const cmd of ['tar xf a.tgz', 'sudo apt install jq', 'docker swarm init', 'git bisect start', 'kubectl replace -f x.yml', 'terraform console', 'aws dynamodb list-tables', 'aws iam get-user', 'for x in a b; do echo; done']) {
+  for (const cmd of ['tar xf a.tgz', 'sudo apt install jq', 'docker swarm init', 'git bisect start', 'kubectl debug x', 'terraform console', 'aws dynamodb list-tables', 'aws iam get-group', 'for x in a b; do echo; done']) {
     const r = w.exec(cmd);
     assert.match(r.err, /^simulator: /, cmd);
     assert.notEqual(r.code, 0, cmd);

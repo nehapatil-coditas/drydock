@@ -14,6 +14,10 @@ export const DOCKER = {
    "docker run [OPTIONS] IMAGE [COMMAND] [ARG...]",
    "P a= add-host= annotation= attach= blkio-weight-device= blkio-weight= c= cap-add= cap-drop= cgroup-parent= cgroupns= cidfile= cpu-period= cpu-quota= cpu-rt-period= cpu-rt-runtime= cpu-shares= cpus= cpuset-cpus= cpuset-mems= d detach detach-keys= device-cgroup-rule= device-read-bps= device-read-iops= device-write-bps= device-write-iops= device= dns-option= dns-search= dns= domainname= e= entrypoint= env-file= env= expose= gpus= group-add= h= health-cmd= health-interval= health-retries= health-start-interval= health-start-period= health-timeout= help hostname= i init interactive ip6= ip= ipc= isolation= l= label-file= label= link-local-ip= link= log-driver= log-opt= m= mac-address= memory-reservation= memory-swap= memory-swappiness= memory= mount= name= network-alias= network= no-healthcheck oom-kill-disable oom-score-adj= p= pid= pids-limit= platform= privileged publish-all publish= pull= q quiet read-only restart= rm runtime= security-opt= shm-size= sig-proxy stop-signal= stop-timeout= storage-opt= sysctl= t tmpfs= tty u= ulimit= umask= use-api-socket user= userns= uts= v= volume-driver= volume= volumes-from= w= workdir="
   ],
+  "create": [
+   "docker create [OPTIONS] IMAGE [COMMAND] [ARG...]",
+   "P a= add-host= annotation= attach= blkio-weight-device= blkio-weight= c= cap-add= cap-drop= cgroup-parent= cgroupns= cidfile= cpu-period= cpu-quota= cpu-rt-period= cpu-rt-runtime= cpu-shares= cpus= cpuset-cpus= cpuset-mems= device-cgroup-rule= device-read-bps= device-read-iops= device-write-bps= device-write-iops= device= dns-option= dns-search= dns= domainname= e= entrypoint= env-file= env= expose= gpus= group-add= h= health-cmd= health-interval= health-retries= health-start-interval= health-start-period= health-timeout= help hostname= i init interactive ip6= ip= ipc= isolation= l= label-file= label= link-local-ip= link= log-driver= log-opt= m= mac-address= memory-reservation= memory-swap= memory-swappiness= memory= mount= name= network-alias= network= no-healthcheck oom-kill-disable oom-score-adj= p= pid= pids-limit= platform= privileged publish-all publish= pull= q quiet read-only restart= rm runtime= security-opt= shm-size= stop-signal= stop-timeout= storage-opt= sysctl= t tmpfs= tty u= ulimit= umask= use-api-socket user= userns= uts= v= volume-driver= volume= volumes-from= w= workdir="
+  ],
   "ps": [
    "docker ps [OPTIONS]",
    "a all f= filter= format= l last= latest n= no-trunc q quiet s size"
@@ -224,6 +228,8 @@ export const KUBECTL = {
   "logs": "all-containers all-pods c= container= f follow ignore-errors insecure-skip-tls-verify-backend l= limit-bytes= max-log-requests= p pod-running-timeout= prefix previous selector= since-time= since= tail= timestamps",
   "apply": "R all allow-missing-template-keys cascade? dry-run? f= field-manager= filename= force force-conflicts grace-period= k= kustomize= l= o= openapi-patch output= overwrite prune prune-allowlist= recursive selector= server-side show-managed-fields subresource= template= timeout= validate= wait",
   "create": "R allow-missing-template-keys dry-run? edit f= field-manager= filename= k= kustomize= l= o= output= raw= recursive save-config selector= show-managed-fields template= validate= windows-line-endings",
+  "replace": "R allow-missing-template-keys cascade= dry-run? f= field-manager= filename= force grace-period= k= kustomize= o= output= raw= recursive save-config show-managed-fields subresource= template= timeout= validate= wait",
+  "set selector": "R all allow-missing-template-keys dry-run? f= field-manager= filename= local o= output= recursive resource-version= show-managed-fields template=",
   "delete": "A R all all-namespaces cascade? dry-run? f= field-selector= filename= force grace-period= i ignore-not-found interactive k= kustomize= l= now o= output= raw= recursive selector= timeout= wait",
   "scale": "R all allow-missing-template-keys current-replicas= dry-run? f= filename= k= kustomize= l= o= output= recursive replicas= resource-version= selector= show-managed-fields template= timeout=",
   "rollout": "",
@@ -417,6 +423,7 @@ export const TERRAFORM = {
   "refresh": "compact-warnings input lock lock-timeout= no-color parallelism= state target= var-file= var=",
   "import": "config= ignore-remote-version input lock lock-timeout= no-color state var-file= var=",
   "force-unlock": "force",
+  "providers": "test-directory=",
   "version": "json",
   "workspace": "",
   "state": "",
