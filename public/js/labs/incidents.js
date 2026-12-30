@@ -187,7 +187,7 @@ export const incidents = [
     world: () => ({ services: { prometheus: promService() }, k8s: newCluster({ manifests: [deployYaml('checkout', 'shop/checkout:7.1', 4)] }), apps: APPS, metrics: httpMetrics([{ service: 'checkout', version: '7.1', ok: 24.9, err: 0.1 }, { service: 'checkout', version: '7.2', ok: 15, err: 10 }, { service: 'web', version: '1.1', ok: 120, err: 0.2 }]) }),
     setup: (w) => { w.exec('kubectl set image deploy/checkout checkout=shop/checkout:7.2'); w.seen = []; },
     goals: [
-      { text: 'You have shown the error ratio split by version', check: (w) => w.seen.some((s) => /version="7\.2"[^\n]*=> 0\.4(\s|$)/m.test(s) && /version="7\.1"[^\n]*=> 0\.004/.test(s)) },
+      { text: 'You have shown the error ratio split by version', check: (w) => w.seen.some((s) => /version="7\.2"[^\n]*=> 0\.4(\s|$)/m.test(s) && /version="7\.1"[^\n]*=> 0\.004/.test(s) || (/"version":"7\.2"[^{]*"0\.4"/.test(s) && /"version":"7\.1"[^{]*"0\.004"/.test(s))) },
       { text: 'Checkout runs version 7.1 on 4 ready Pods', check: (w) => allReady(w, 'checkout', 4) && dep(w, 'checkout').spec.template.spec.containers[0].image === 'shop/checkout:7.1' },
     ],
     hints: ['`metrics` lists what you can query. The request counter has a `version` label.', "`promtool query instant http://localhost:9090 'sum by (version) (rate(http_requests_total{service=\"checkout\",status=\"500\"}[5m])) / sum by (version) (rate(http_requests_total{service=\"checkout\"}[5m]))'`", 'Mitigate first and debug later: `kubectl rollout undo deploy/checkout`.'],

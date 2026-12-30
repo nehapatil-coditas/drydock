@@ -51,6 +51,18 @@ for (const t of Object.values(TYPES)) {
 const MAPS = new Set(['tags', 'tags_all']);
 const LISTS = new Set(['vpc_security_group_ids']);
 const META = ['count', 'for_each', 'depends_on', 'provider'];
+// Does a version fit "~> 6.0" or ">= 5.0, < 6.0"?
+const fits = (version, rule) => rule.split(',').every((part) => {
+  const [, op, want] = /^\s*(~>|>=|<=|!=|=|>|<)?\s*v?([\d.]+)/.exec(part) ?? [];
+  if (!want) return false;
+  const a = version.split('.').map(Number);
+  const b = want.split('.').map(Number);
+  const c = [0, 1, 2].map((i) => a[i] - (b[i] ?? 0)).find((x) => x) ?? 0;
+  if (op === '~>') return c >= 0 && b.slice(0, Math.max(1, b.length - 1)).every((x, i) => x === a[i]);
+  return { '>=': c >= 0, '<=': c <= 0, '!=': c !== 0, '>': c > 0, '<': c < 0 }[op] ?? c === 0;
+});
+// One exact version, such as "6.0.0", is installed as it is.
+const exact = (rule) => { const m = /^\s*=?\s*([456])\.(\d+)(?:\.(\d+))?\s*$/.exec(rule); return m ? `${m[1]}.${m[2]}.${m[3] ?? 0}` : null; };
 const VERSIONS = { 4: '4.67.0', 5: '5.100.0', 6: '6.28.0' };
 
 // ---- configuration ----------------------------------------------------------------------------
@@ -62,7 +74,7 @@ const bare = (p) => ({ ...p, ctx: '' });
 function load(w, dir, verb = 'plan', saved = null) {
   const names = saved ? Object.keys(saved) : w.fs.list(dir).filter((n) => n.endsWith('.tf'));
   if (!names.length) tfErr('No configuration files', verb === 'apply' || verb === 'destroy' ? 'Apply requires configuration to be present. Applying without a configuration\nwould mark everything for destruction, which is normally not what is desired.\nIf you would like to destroy everything, run \'terraform destroy\' instead.' : 'Plan requires configuration to be present. Planning without a configuration\nwould mark everything for destruction, which is normally not what is\ndesired. If you would like to destroy everything, run plan with the\n-destroy option. Otherwise, create a Terraform configuration file (.tf\nfile) and try again.');
-  const cfg = { res: [], vars: {}, locals: {}, outputs: {}, moved: [], providers: [], version: null, dir };
+  const cfg = { res: [], vars: {}, locals: {}, outputs: {}, moved: [], imports: [], providers: [], version: null, dir };
   const bad = [];
   const say = (...x) => bad.push(diag(...x));
   for (const n of names) {
@@ -83,6 +95,12 @@ function load(w, dir, verb = 'plan', saved = null) {
         all[type] = x;
       } else if (x.type === 'locals') for (const [k, e] of Object.entries(x.body.attrs)) cfg.locals[k] = { e, at: x.body.at[k] };
       else if (x.type === 'moved') cfg.moved.push([refStr(x.body.attrs.from), refStr(x.body.attrs.to)]);
+      else if (x.type === 'import') {
+        if (x.body.attrs.for_each) sim('for_each in an import block is real Terraform, but this site does not simulate it.');
+        const lost = ['to', 'id'].filter((k) => !x.body.attrs[k]);
+        for (const k of lost) say('Missing required argument', `The argument "${k}" is required, but no definition was found.`, x.pos);
+        if (!lost.length) cfg.imports.push({ to: refStr(x.body.attrs.to), id: x.body.attrs.id, pos: x.body.at.id, toPos: x.body.at.to });
+      }
       else if (x.type === 'provider') cfg.providers.push(type);
       else if (x.type === 'terraform') { const e = x.body.blocks.find((y) => y.type === 'required_providers')?.body.attrs.aws; cfg.version = e ? evaluate(e, {}).version ?? null : null; if (x.body.blocks.some((y) => y.type === 'backend' || y.type === 'cloud')) sim('a remote backend is a real and important part of Terraform, but this site does not simulate it. The state stays in this directory.'); } else if (TOP.includes(x.type)) sim(`"${x.type}" blocks are real Terraform, but this site does not simulate them.`);
       else say('Unsupported block type', `Blocks of type "${x.type}" are not expected here.${maybe(x.type, TOP)}`, bare(x.pos));
@@ -323,6 +341,14 @@ const isSet = (e, cfg) => (e.k === 'call' ? e.fn === 'toset' : e.k === 'cond' ? 
 
 // ---- plan and apply ---------------------------------------------------------------------------
 
+// Takes an object that already exists in the account into the state.
+function adopt(w, addr, id) {
+  const type = addr.split('.')[0];
+  const real = Object.hasOwn(w.cloud, id) ? w.cloud[id] : null;
+  if (!real || real.type !== type || real.state === 'terminated') tfErr('Cannot import non-existent remote object', wrap(`While attempting to import an existing object to "${addr}", the provider detected that no object exists with the given id. Only pre-existing objects can be imported; check that the id is correct and that it is associated with the provider's configured region or endpoint, or use "terraform apply" to create a new remote object for this resource.`));
+  return { addr, type, id, attrs: structuredClone(real.attrs), keys: Object.keys(real.attrs), computed: TYPES[type].out(id, hash(id), real.priv ? real : undefined) };
+}
+
 export function plan(w, dir, { all = {}, destroy = false, saved = null } = {}) {
   const T = w.tf[dir];
   const cfg = load(w, dir, 'plan', saved);
@@ -333,6 +359,14 @@ export function plan(w, dir, { all = {}, destroy = false, saved = null } = {}) {
   const drift = [];
   const refreshed = state.map((x) => `${x.addr}: Refreshing state... [id=${x.id}]`);
   for (const [from, to] of cfg.moved) for (const x of state) if (x.addr === from && !state.some((y) => y.addr === to)) { x.addr = to; x.moved = from; }
+  if (!destroy) for (const m of cfg.imports) {
+    if (state.some((x) => x.addr === m.to)) continue;
+    if (!cfg.res.some((x) => m.to === `${x.type}.${x.name}` || m.to.startsWith(`${x.type}.${x.name}[`))) die('Configuration for import target does not exist', `The configuration for the given import target ${m.to} does not exist. All target instances must have an associated configuration to be imported.`, bare(m.toPos));
+    const id = evaluate(m.id, scopeOf(w, { cfg, vars, state }));
+    if (id === UNKNOWN) die('Invalid import id argument', 'The import block "id" argument depends on resource attributes that cannot be determined until apply, so Terraform cannot plan to import this resource.', bare(m.pos));
+    state.push({ ...adopt(w, m.to, id), imported: true });
+    refreshed.push(`${m.to}: Preparing import... [id=${id}]`, `${m.to}: Refreshing state... [id=${id}]`);
+  }
   for (const x of [...state]) {
     const real = w.cloud[x.id]?.state === 'terminated' ? undefined : w.cloud[x.id];
     if (!real) { drift.push(`${x.addr} has been deleted`); state.splice(state.indexOf(x), 1); continue; }
@@ -358,6 +392,7 @@ export function plan(w, dir, { all = {}, destroy = false, saved = null } = {}) {
       if (force.length) stale.add(addr);
       planned.set(addr, TYPES[r.type].any && diff.input ? { ...after, output: UNKNOWN } : after);
     } else if (cur.moved) actions.push({ act: 'move', addr, from: cur.moved, cur });
+    else if (cur.imported && targeted) actions.push({ act: 'import', addr, cur });
   }
   for (const x of state) if (!wanted.has(x.addr)) actions.push({ act: 'delete', addr: x.addr, cur: x });
   const outs = destroy ? {} : Object.fromEntries(Object.entries(cfg.outputs).map(([k, o]) => {
@@ -378,7 +413,7 @@ export function plan(w, dir, { all = {}, destroy = false, saved = null } = {}) {
 // An object that stands for a whole resource becomes a normal value.
 const plainOf = (v) => (Array.isArray(v) ? v.map(plainOf) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plainOf(x)])) : v === undefined ? null : v);
 
-const count = (p) => { const n = (a) => p.actions.filter((x) => a.includes(x.act)).length; return { add: n(['create', 'replace']), change: n(['update']), destroy: n(['delete', 'replace']) }; };
+const count = (p) => { const n = (a) => p.actions.filter((x) => a.includes(x.act)).length; return { add: n(['create', 'replace']), change: n(['update']), destroy: n(['delete', 'replace']), take: p.actions.filter((x) => x.cur?.imported).length }; };
 const outDiff = (p) => {
   const out = [];
   for (const k of [...new Set([...Object.keys(p.outs), ...Object.keys(p.old)])].sort()) {
@@ -498,7 +533,7 @@ function render(p, failed = false) {
   let out = p.refreshed.length ? `${p.refreshed.join('\n')}\n` : '';
   if (p.drift.length) out += `\nNote: Objects have changed outside of Terraform\n\nTerraform detected the following changes made outside of Terraform since the\nlast "terraform apply" which may have affected this plan:\n\n${p.drift.map((d) => `  # ${d}`).join('\n')}\n\nUnless you have made equivalent changes to your configuration, or ignored the\nrelevant attributes using ignore_changes, the following plan may include\nactions to undo or respond to these changes.\n\n─────────────────────────────────────────────────────────────────────────────\n`;
   const outs = outDiff(p);
-  const real = p.actions.filter((a) => a.act !== 'move');
+  const real = p.actions.filter((a) => a.act !== 'move' && a.act !== 'import');
   if (!p.actions.length && !outs.length) return `${out}\n${p.destroy ? 'No changes. No objects need to be destroyed.\n\nEither you have not created any objects yet or the existing objects were\nalready deleted outside of Terraform.\n' : 'No changes. Your infrastructure matches the configuration.\n\nTerraform has compared your real infrastructure against your configuration\nand found no differences, so no changes are needed.\n'}`;
   if (p.actions.length) {
     const has = (k) => real.some((a) => a.act === k);
@@ -507,7 +542,9 @@ function render(p, failed = false) {
       const [t, n] = a.addr.split('.');
       const head = `resource "${t}" "${n.replace(/\[.*/, '')}" {\n`;
       if (a.act === 'move') { out += `\n  # ${a.from} has moved to ${a.addr}\n    ${head}        id = "${a.cur.id}"\n        # (${TYPES[t].names.length - 1} unchanged attributes hidden)\n    }\n`; continue; }
+      if (a.act === 'import') { out += `\n  # ${a.addr} will be imported\n    ${head}${section(t, { ...full(t, a.cur.attrs, null, p.cfg), ...a.cur.computed, id: a.cur.id }, ' ')}    }\n`; continue; }
       out += `\n  # ${a.addr} ${{ create: 'will be created', update: 'will be updated in-place', replace: 'must be replaced', delete: 'will be destroyed' }[a.act]}\n`;
+      if (a.cur?.imported) out += `  # (imported from "${a.cur.id}")\n`;
       if (a.act === 'delete' && !p.destroy) out += `  # (because ${p.cfg.res.some((x) => a.addr.startsWith(`${x.type}.${x.name}[`)) ? (/\["/.test(a.addr) ? `key ${a.addr.slice(a.addr.indexOf('['))} is not in for_each map` : `index ${a.addr.slice(a.addr.indexOf('['))} is out of range for count`) : `${a.addr.replace(/\[.*/, '')} is not in configuration`})\n`;
       out += `${{ create: '  + ', update: '  ~ ', replace: '-/+ ', delete: '  - ' }[a.act]}${head}`;
       if (a.act === 'create') out += section(t, full(t, a.after, a.r, p.cfg, true), '+');
@@ -516,7 +553,7 @@ function render(p, failed = false) {
       out += '    }\n';
     }
     const c = count(p);
-    out += `\nPlan: ${c.add} to add, ${c.change} to change, ${c.destroy} to destroy.\n`;
+    out += `\nPlan: ${c.take ? `${c.take} to import, ` : ''}${c.add} to add, ${c.change} to change, ${c.destroy} to destroy.\n`;
   }
   if (outs.length) {
     const w = Math.max(...outs.map(([k]) => k.length));
@@ -580,11 +617,13 @@ const waits = (addr, what, secs, id = '') => { const n = secs > 60 ? 2 : Math.fl
 
 function apply(w, dir, p) {
   const T = w.tf[dir];
-  T.state = p.state.map((x) => { delete x.moved; return x; });
+  const taken = p.actions.filter((a) => a.cur?.imported);
+  const c = count(p);
+  T.state = p.state.map((x) => { delete x.moved; delete x.imported; return x; });
   const live = (now) => scopeOf(w, { cfg: p.cfg, vars: p.vars, state: T.state, now });
   const deps = p.cfg.res.length ? ordered(p.cfg).map((r) => `${r.type}.${r.name}`) : [];
   const rank = (a) => { const i = deps.indexOf(a.addr.replace(/\[.*/, '')); return i < 0 ? 99 : i; };
-  let out = '';
+  let out = taken.map((a) => `${a.addr}: Importing... [id=${a.cur.id}]\n${a.addr}: Import complete [id=${a.cur.id}]\n`).join('');
   try {
     for (const a of p.actions.filter((x) => x.act === 'delete' || x.act === 'replace').sort((x, y) => rank(y) - rank(x))) {
       const secs = a.addr.startsWith('aws_instance') ? 31 : 1;
@@ -622,8 +661,7 @@ function apply(w, dir, p) {
     T.outputs = p.destroy ? {} : Object.fromEntries(Object.entries(p.cfg.outputs).map(([k, o]) => [k, plainOf(evaluate(o.body.attrs.value, live()))]));
     T.hidden = Object.keys(p.outs).filter((k) => p.outs[k].hide);
   } catch (e) { e.out = (e.out ?? '') + out; throw e; } finally { save(w, dir); }
-  const c = count(p);
-  return `${out}\n${p.destroy ? `Destroy complete! Resources: ${c.destroy} destroyed.` : `Apply complete! Resources: ${c.add} added, ${c.change} changed, ${c.destroy} destroyed.`}\n${Object.keys(T.outputs).length ? `\nOutputs:\n\n${listOut(T)}\n` : ''}`;
+  return `${out}\n${p.destroy ? `Destroy complete! Resources: ${c.destroy} destroyed.` : `Apply complete! Resources: ${c.take ? `${c.take} imported, ` : ''}${c.add} added, ${c.change} changed, ${c.destroy} destroyed.`}\n${Object.keys(T.outputs).length ? `\nOutputs:\n\n${listOut(T)}\n` : ''}`;
 }
 const listOut = (T) => Object.keys(T.outputs).sort().map((k) => `${k} = ${T.hidden?.includes(k) ? '<sensitive>' : plainOut(T.outputs[k])}`).join('\n');
 
@@ -636,8 +674,7 @@ function init(w, dir, T) {
   const start = 'Initializing the backend...\n';
   let cfg;
   try { cfg = load(w, dir); } catch (e) { if (!(e instanceof TfError)) throw e; const x = new TfError([box('Error', wrap(BROKEN), ''), ...e.diags]); x.out = start; throw x; }
-  const major = /(\d+)/.exec(cfg.version ?? '')?.[1] ?? '6';
-  const v = VERSIONS[major] ?? sim(`version "${cfg.version}" of the AWS provider is not available here. Use "~> 6.0".`);
+  const v = Object.values(VERSIONS).reverse().find((x) => !cfg.version || fits(x, cfg.version)) ?? exact(cfg.version) ?? sim(`version "${cfg.version}" of the AWS provider is not available here. Use "~> 6.0".`);
   const again = T.init === v;
   T.init = v;
   if (!again) w.fs.write(`${dir}/.terraform.lock.hcl`, `# This file is maintained automatically by "terraform init".\n# Manual edits may be lost in future updates.\n\nprovider "registry.terraform.io/hashicorp/aws" {\n  version = "${v}"${cfg.version ? `\n  constraints = "${cfg.version}"` : ''}\n}\n`);
@@ -689,7 +726,14 @@ export const terraform = {
       }
       case 'apply': case 'destroy': {
         ready(); unlocked();
-        if (f['refresh-only']) { const p = plan(w, dir, { all }); T.state = p.state; save(w, dir); return p.drift.length ? `${p.drift.join('\n')}\n\nApply complete! State updated to match the real infrastructure.` : 'No changes. Your infrastructure still matches the configuration.'; }
+        if (f['refresh-only']) { const p = plan(w, dir, { all });
+          T.state = p.state.filter((x) => !x.imported);
+          // Outputs come from the state as it is now. What does not exist yet has no value.
+          for (const [k, o] of Object.entries(p.cfg.outputs)) try { const v = plainOf(evaluate(o.body.attrs.value, scopeOf(w, { cfg: p.cfg, vars: p.vars, state: T.state }))); if (v !== undefined && !JSON.stringify([v]).includes(UNKNOWN)) (T.outputs ??= {})[k] = v; } catch (e) { if (!(e instanceof TfError)) throw e; }
+          T.hidden = Object.keys(p.outs).filter((k) => p.outs[k].hide);
+          save(w, dir);
+          const tail = Object.keys(T.outputs ?? {}).length ? `\n\nOutputs:\n\n${listOut(T)}` : '';
+          return (p.drift.length ? `${p.drift.join('\n')}\n\nApply complete! State updated to match the real infrastructure.` : 'No changes. Your infrastructure still matches the configuration.') + tail; }
         const old = r[0] ? T.saved?.[r[0]] ?? tfErr(`Failed to load "${r[0]}" as a plan file`, `Error: stat ${r[0]}: no such file or directory`) : null;
         if (old && old.serial !== (T.serial ?? 0)) die('Saved plan is stale', 'The given plan file can no longer be applied because the state was changed by another operation after the plan was created.');
         const p = planned(old ? { all: old.all, destroy: old.destroy, saved: old.files } : { all, destroy: verb === 'destroy' || !!f.destroy });
@@ -725,14 +769,14 @@ export const terraform = {
         const cfg = load(w, dir);
         const type = addr?.split('.')[0];
         if (!cfg.res.some((x) => addr === `${x.type}.${x.name}` || addr?.startsWith(`${x.type}.${x.name}[`))) tfErr(`resource address "${addr}" does not exist in the configuration.`, `Before importing this resource, please create its configuration in the root module. For example:\n\nresource "${type}" "${addr?.split('.')[1] ?? 'name'}" {\n  # (resource arguments)\n}`);
-        const real = w.cloud[id];
-        if (!real || real.type !== type) tfErr('Cannot import non-existent remote object', wrap(`While attempting to import an existing object to "${addr}", the provider detected that no object exists with the given id. Only pre-existing objects can be imported; check that the id is correct and that it is associated with the provider's configured region or endpoint, or use "terraform apply" to create a new remote object for this resource.`));
+        const x = adopt(w, addr, id);
         if (T.state.some((x) => x.addr === addr)) tfErr('Resource already managed by Terraform', `Terraform is already managing a remote object for ${addr}. To import to this\naddress you must first remove the existing object from the state.`);
-        T.state.push({ addr, type, id, attrs: structuredClone(real.attrs), keys: Object.keys(real.attrs), computed: TYPES[type].out(id, hash(id), real.priv ? real : undefined) });
+        T.state.push(x);
         save(w, dir);
         return `${addr}: Importing from ID "${id}"...\n${addr}: Import prepared!\n  Prepared ${type} for import\n${addr}: Refreshing state... [id=${id}]\n\nImport successful!\n\nThe resources that were imported are shown above. These resources are now in\nyour Terraform state and will henceforth be managed by Terraform.`;
       }
       case 'force-unlock': { if (!T.lock) tfErr('Failed to unlock state', 'The state is not locked.'); if (r[0] !== T.lock.id) tfErr('Failed to unlock state', `lock ID "${r[0]}" does not match existing lock ID "${T.lock.id}"`); delete T.lock; return 'Terraform state has been successfully unlocked!'; }
+      case 'providers': { const cfg = load(w, dir); return `\nProviders required by configuration:\n.\n└── provider[registry.terraform.io/hashicorp/aws]${cfg.version ? ` ${cfg.version}` : ''}\n${T.state.length ? '\nProviders required by state:\n\n    provider[registry.terraform.io/hashicorp/aws]\n' : ''}`; }
       case 'version': return `Terraform v1.14.4 (simulated)${T.init ? `\n+ provider registry.terraform.io/hashicorp/aws v${T.init}` : ''}`;
       case 'workspace': return '* default';
       default: return fail(absent(`terraform ${verb}`));

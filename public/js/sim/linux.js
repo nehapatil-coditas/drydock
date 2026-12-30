@@ -1,7 +1,8 @@
 import { getopt } from './shell.js';
 import { absent, noCommand } from './guard.js';
 import { CmdError, basename, dirname, resolvePath, globToRe } from './vfs.js';
-import { table, human, servicePort, configPort, COMMANDS } from './util.js';
+import { table, human, servicePort, configPort, readConfig, COMMANDS } from './util.js';
+import { sedProgram, runAwk, posix, format } from './text.js';
 
 const lines = (s) => { const l = s.split('\n'); if (l[l.length - 1] === '') l.pop(); return l; };
 const fail = (m, code = 1) => { throw new CmdError(m, code); };
@@ -68,6 +69,7 @@ function applyMode(cur, spec) {
 }
 
 function regex(pattern, f) {
+  pattern = f.F ? pattern : posix(pattern);
   const src = f.F ? pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : f.E ? pattern : pattern.replace(/\\([|+?(){}])/g, '\u0002$1').replace(/(^|[^\u0002])([+?(){}|])/g, '$1\\$2').replaceAll('\u0002', '');
   try { return new RegExp(f.w ? `\\b(?:${src})\\b` : src, f.i ? 'i' : ''); } catch { return fail(`invalid pattern: ${pattern}`, 2); }
 }
@@ -118,7 +120,7 @@ export function startService(w, s) {
   }
   s.pid = 1000 + ((w.tick * 37 + s.name.length * 101) % 8000);
   s.state = 'active';
-  s.bound = configPort(w, s);
+  readConfig(w, s);
   log(w, s, s.hello ?? `Started ${s.desc}.`);
   return true;
 }
@@ -128,6 +130,8 @@ export function stopService(w, s) {
   s.state = 'inactive';
   w.ghosts = w.ghosts.filter((g) => g.svc !== s.name);
 }
+
+const badConfig = (w, s) => (s.requires ?? []).find((r) => r.file && r.re && !new RegExp(r.re, 'm').test(w.fs.get(r.file)?.c ?? ''));
 
 function allProcs(w) {
   const sv = Object.values(w.services).filter((s) => s.state === 'active').map((s) => ({ pid: s.pid ??= 700 + s.name.length * 13, user: s.user ?? 'root', cpu: s.cpu ?? 0.3, mem: s.mem ?? 1.1, cmd: s.exec ?? `/usr/sbin/${s.name}`, port: servicePort(w, s), name: s.name, svc: s }));
@@ -146,14 +150,16 @@ function killProc(w, p) {
 
 function curl(ctx) {
   const { w, args } = ctx;
-  const { f, _ } = getopt(args, 'X H d o w m data header request output max-time write-out connect-timeout u');
-  const url = _[0];
-  const method = f.X ?? f.request ?? (f.d || f.data ? 'POST' : 'GET');
+  const { f, all, _ } = getopt(args, 'X H d o w m data header request output max-time write-out connect-timeout u data-urlencode url');
+  let url = _[0] ?? f.url;
+  const data = [...(all.d ?? []), ...(all.data ?? []), ...(all['data-urlencode'] ?? []).map((x) => { const i = x.indexOf('='); return `${x.slice(0, i + 1)}${encodeURIComponent(x.slice(i + 1))}`; })].join('&');
+  if (data && (f.G || f.get || /:9090\/api\//.test(url))) url += `${url.includes('?') ? '&' : '?'}${data}`;
+  const method = f.X ?? f.request ?? (data && !f.G && !f.get ? 'POST' : 'GET');
   if (/:9090\/-\/reload/.test(url) && method === 'POST' && w.services.prometheus?.state === 'active') return COMMANDS['prom-reload']({ w, args: [] });
   const r = w.http(url, { headers: { ...(f.H ? { [String(f.H).split(':')[0].toLowerCase()]: String(f.H).split(':').slice(1).join(':').trim() } : {}) } });
   if (r.err) return { err: f.s && !f.S ? '' : `curl: (${r.exit}) ${r.err}`, code: r.exit };
   if ((f.f || f.fail) && r.code >= 400) return { err: `curl: (22) The requested URL returned error: ${r.code}`, code: 22 };
-  const status = `HTTP/1.1 ${r.code} ${{ 200: 'OK', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' }[r.code] ?? ''}\ncontent-type: text/html\n\n`;
+  const status = `HTTP/1.1 ${r.code} ${{ 200: 'OK', 400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' }[r.code] ?? ''}\ncontent-type: text/html\n\n`;
   let body = f.I || f.head ? status : (f.i ? status : '') + r.body;
   const o = f.o ?? f.output;
   if (o) { if (o !== '/dev/null') w.fs.write(w.path(o), body); body = ''; }
@@ -206,46 +212,33 @@ function removePath(w, p) {
 
 function sed(ctx) {
   const { w } = ctx;
-  const { f, all, _ } = getopt(ctx.args, 'e');
-  const scripts = all.e ?? [_.shift() ?? fail('simulator: sed needs a script')];
-  const run = (text) => lines(text).flatMap((l) => {
-    let show = !f.n;
-    for (const s of scripts) {
-      const d = /^(?:\/(.+)\/|(\d+))([dp])$/.exec(s);
-      if (d) { if (d[1] && regex(d[1], f).test(l)) { if (d[3] === 'd') return []; show = true; } continue; }
-      const sep = s[1];
-      const p = s[0] === 's' ? s.slice(2).split(new RegExp(`(?<!\\\\)\\${sep}`)) : [];
-      if (s[0] === 's' && p.length < 3) fail(`-e expression #1, char ${s.length}: unterminated \`s' command`);
-      if (!p.length) fail(/^[a-zA-Z{}=:$,\d/!]/.test(s) && !/^[eEfjJkKmMoOuUVXYzZBCLRSTW]/.test(s) ? `simulator: this sed script is not simulated: ${s}` : `-e expression #1, char 1: unknown command: \`${s[0]}'`);
-      const re = regex(p[0].replaceAll(`\\${sep}`, sep), f);
-      l = l.replace(new RegExp(re.source, (p[2].includes('g') ? 'g' : '') + (p[2].includes('i') ? 'i' : '')), p[1].replaceAll(`\\${sep}`, sep).replace(/\$/g, '$$$$').replace(/\\(\d)/g, '$$$1').replace(/(?<!\\)&/g, '$$&'));
-    }
-    return show ? [l] : [];
-  }).join('\n') + '\n';
-  if (!f.i) return run(input(ctx, _));
-  for (const file of _) w.fs.write(w.path(file), run(readFile(w, file)));
-  return '';
+  const args = ctx.args.map((a) => (/^-i./.test(a) && !/^-i[nEre]+$/.test(a) ? `--in-place=${a.slice(2)}` : a));
+  const { f, all, _ } = getopt(args, 'e expression f file');
+  if (f.f || f.file) fail('simulator: sed -f is real, but this site does not simulate it.');
+  const scripts = [...(all.e ?? []), ...(all.expression ?? [])];
+  if (!scripts.length) scripts.push(_.shift());
+  const run = sedProgram(scripts, { quiet: f.n || f.quiet || f.silent, ext: f.E || f.r || f['regexp-extended'], regex });
+  const place = f['in-place'];
+  if (!f.i && !place) return run(input(ctx, _));
+  if (!_.length) fail('no input files');
+  return each(w, 'sed', _, (file) => {
+    let text;
+    try { text = readFile(w, file); } catch (e) { fail(READ.sed(file, e.message.slice(e.message.lastIndexOf(': ') + 2)), 4); }
+    if (typeof place === 'string') w.fs.write(w.path(place.includes('*') ? place.replaceAll('*', basename(file)) : file + place), text);
+    w.fs.write(w.path(file), run(text).out);
+  });
 }
 
 function awk(ctx) {
-  const { f, _ } = getopt(ctx.args, 'F');
-  const prog = _.shift() ?? raw('usage: awk [-F fs][-v var=value][prog | -f progfile][file ...]', 2);
-  const m = /^\s*(?:\/(.+)\/|\$(\d+)\s*(==|!=|>=|<=|>|<|~)\s*"?([^"{]*?)"?)?\s*(?:\{\s*print\s*(.*?)\s*\})?\s*$/.exec(prog);
-  if (!m) fail('simulator: only awk programs like /pattern/ {print $1, $2} are simulated.');
-  const rows = lines(input(ctx, _));
-  return rows.map((l, i) => {
-    const F = f.F ? l.split(f.F) : l.trim().split(/\s+/);
-    const val = (n) => (n === '0' ? l : F[n - 1] ?? '');
-    if (m[1] && !new RegExp(m[1]).test(l)) return null;
-    if (m[2]) {
-      const a = val(m[2]);
-      const num = a !== '' && !Number.isNaN(+a) && !Number.isNaN(+m[4]);
-      const [x, y] = num ? [+a, +m[4]] : [a, m[4]];
-      if (!{ '==': x === y, '!=': x !== y, '>': x > y, '<': x < y, '>=': x >= y, '<=': x <= y, '~': m[3] === '~' && new RegExp(m[4].replace(/^\/|\/$/g, '')).test(a) }[m[3]]) return null;
-    }
-    if (!m[5]) return l;
-    return m[5].split(/\s*,\s*/).map((e) => (e.match(/"[^"]*"|\$NF|\$\d+|NR/g) ?? []).map((t) => (t[0] === '"' ? t.slice(1, -1) : t === '$NF' ? F[F.length - 1] : t === 'NR' ? i + 1 : val(t.slice(1)))).join('')).join(' ');
-  }).filter((x) => x != null).join('\n');
+  const { w } = ctx;
+  const { f, all, _ } = getopt(ctx.args, 'F v f');
+  const src = all.f ? all.f.map((x) => readFile(w, x)).join('\n') : _.shift() ?? raw('usage: awk [-F fs][-v var=value][prog | -f progfile][file ...]', 2);
+  const vars = (all.v ?? []).map((x) => { const m = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(x) ?? fail(`improper assignment: -v ${x}`, 2); return [m[1], m[2]]; });
+  const open = new Set();
+  const write = (name, text, more) => { const p = w.path(name); if (p === '/dev/null') return; w.fs.write(p, text, more || open.has(p)); open.add(p); };
+  const files = _.map((x) => { const m = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(x); return m ? { set: [m[1], m[2]] } : { name: x, read: () => input(ctx, [x]) }; });
+  if (!files.some((x) => x.read)) files.push({ name: '', read: () => input(ctx, []) });
+  return runAwk(src, { fs: f.F, vars, files, write });
 }
 
 export const linux = {
@@ -259,7 +252,14 @@ export const linux = {
   hostname: ({ w }) => w.host,
   uname: ({ w, args }) => (args.includes('-a') ? `Linux ${w.host} 6.8.0-sim x86_64 GNU/Linux` : 'Linux'),
   date: ({ w }) => { const [day, d, mon, y, time] = w.now().toUTCString().replace(',', '').split(' '); return `${day} ${mon} ${String(Number(d)).padStart(2)} ${time} UTC ${y}`; },
-  sleep: ({ w, args }) => { w.tick += Math.min(100, Math.ceil(Number(args[0]) / 20) || 0); return ''; },
+  sleep: ({ w, args }) => {
+    if (!args.length) raw("sleep: missing operand\nTry 'sleep --help' for more information.");
+    const bad = args.filter((a) => !/^(\d+\.?\d*|\.\d+)[smhd]?$/.test(a));
+    if (bad.length) raw(`${bad.map((a) => `sleep: invalid time interval ‘${a}’`).join('\n')}\nTry 'sleep --help' for more information.`);
+    const seconds = args.reduce((n, a) => n + parseFloat(a) * ({ m: 60, h: 3600, d: 86400 }[a.at(-1)] ?? 1), 0);
+    w.pass(Math.min(100, Math.ceil(seconds / 20)));
+    return '';
+  },
   uptime: ({ w }) => { const c = allProcs(w).reduce((a, p) => a + p.cpu, 0) / 100; return ` ${w.now().toISOString().slice(11, 19)} up 41 days,  2 users,  load average: ${(c * 1.1).toFixed(2)}, ${c.toFixed(2)}, ${(c * 0.8).toFixed(2)}`; },
   cd: ({ w, args }) => {
     if (args.length > 1) fail('too many arguments');
@@ -278,7 +278,16 @@ export const linux = {
     const t = args.join(' ');
     return { out: (e ? t.replaceAll('\\n', '\n').replaceAll('\\t', '\t') : t) + (n ? '' : '\n') };
   },
-  printf: ({ args }) => { let i = 1; return { out: (args[0] ?? '').replaceAll('\\n', '\n').replaceAll('\\t', '\t').replace(/%[sd]/g, () => args[i++] ?? '') }; },
+  printf: ({ args }) => {
+    if (!args.length) raw('bash: printf: usage: printf [-v var] format [arguments]', 2);
+    const f = args[0].replace(/\\([ntr\\"'0])/g, (m, c) => ({ n: '\n', t: '\t', r: '\r', 0: '\0' }[c] ?? c));
+    const slots = (f.replaceAll('%%', '').match(/%[-+ 0#]*[\d*]*(?:\.\d*)?[a-zA-Z]/g) ?? []).length;
+    const rest = args.slice(1);
+    let out = '';
+    // The format is used again until every argument is printed.
+    do out += format(f.replace(/%b/g, '%s'), slots ? rest.splice(0, slots) : []); while (slots && rest.length);
+    return { out };
+  },
   ls: ({ w, args }) => {
     const { f, _ } = getopt(args);
     const row = (p, name) => {
@@ -542,9 +551,10 @@ export const linux = {
         if (!f.now) continue;
         if (!s.enabled) { stopService(w, s); continue; }
       } else if (verb === 'stop') { stopService(w, s); continue; }
-      else if (verb === 'reload') { if (s.name === 'prometheus') return COMMANDS['prom-reload']({ w, args: [] }); if (s.state === 'active') s.bound = configPort(w, s); continue; }
+      else if (verb === 'reload') { if (s.name === 'prometheus') return COMMANDS['prom-reload']({ w, args: [] }); if (s.state !== 'active') return { out, err: `${s.name}.service is not active, cannot reload.`, code: 1 }; if (badConfig(w, s)) return { out, err: `Job for ${s.name}.service failed.\nSee "systemctl status ${s.name}.service" and "journalctl -xeu ${s.name}.service" for details.`, code: 1 }; readConfig(w, s); continue; }
       else if (verb === 'restart') stopService(w, s);
       if (!startService(w, s)) return { out, err: `Job for ${s.name}.service failed because the control process exited with error code.\nSee "systemctl status ${s.name}.service" and "journalctl -xeu ${s.name}.service" for details.`, code: 1 };
+      if (s.name === 'prometheus') COMMANDS['prom-reload']({ w, args: [] });
     }
     return out;
   },
@@ -555,9 +565,17 @@ export const linux = {
     return src.slice(-(Number(f.n) || 200)).join('\n') || '-- No entries --';
   },
   nginx: ({ w, args }) => {
-    if (!args.includes('-t')) fail('simulator: only nginx -t is simulated. systemctl starts it.');
     const s = svc(w, 'nginx');
-    const bad = (s.requires ?? []).find((r) => r.file && r.re && !new RegExp(r.re, 'm').test(w.fs.get(r.file)?.c ?? ''));
+    const bad = badConfig(w, s);
+    const signal = args[args.indexOf('-s') + 1];
+    if (args.includes('-s') && ['reload', 'stop', 'quit'].includes(signal)) {
+      if (bad) return { err: bad.err, code: 1 };
+      if (s.state !== 'active') return { err: 'nginx: [error] open() "/run/nginx.pid" failed (2: No such file or directory)', code: 1 };
+      if (w.user !== 'root') return { err: `nginx: [alert] kill(${s.pid ??= 700 + s.name.length * 13}, ${signal === 'reload' ? 1 : signal === 'stop' ? 15 : 3}) failed (1: Operation not permitted)`, code: 1 };
+      if (signal === 'reload') readConfig(w, s); else stopService(w, s);
+      return '';
+    }
+    if (!args.includes('-t')) fail('simulator: only nginx -t and nginx -s are simulated. systemctl starts it.');
     return bad ? { err: `${bad.err}\nnginx: configuration file /etc/nginx/nginx.conf test failed`, code: 1 } : { err: 'nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\nnginx: configuration file /etc/nginx/nginx.conf test is successful' };
   },
   edit: ({ w, args }) => {
@@ -568,7 +586,7 @@ export const linux = {
     return `Opening ${p} in the editor.`;
   },
   vi: (c) => linux.edit(c), vim: (c) => linux.edit(c), nano: (c) => linux.edit(c),
-  base64: (c) => { const { f, _ } = getopt(c.args, 'w'); const t = input(c, _); try { return f.d || f.D ? { out: atob(t.trim()) } : btoa(t); } catch { return fail('invalid input'); } },
+  base64: (c) => { const { f, _ } = getopt(c.args, 'w wrap'); const t = input(c, _); try { if (f.d || f.D || f.decode) return { out: atob(t.trim()) }; const wide = Number(f.w ?? f.wrap ?? 76); const b = btoa(t); return wide ? b.replace(new RegExp(`(.{${wide}})(?=.)`, 'g'), '$1\n') : { out: b }; } catch { return fail('invalid input'); } },
   history: ({ w }) => (w.history ?? []).map((h, i) => `${String(i + 1).padStart(5)}  ${h}`).join('\n'),
 };
 

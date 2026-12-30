@@ -218,6 +218,8 @@ const REAL = 'abs abspath alltrue anytrue base64decode base64encode base64gzip b
 const num = (s) => s.split('.').reduce((n, x) => n * 256 + Number(x), 0);
 const quad = (n) => [24, 16, 8, 0].map((s) => Math.floor(n / 2 ** s) % 256).join('.');
 const sorted = (o) => Object.keys(o).sort();
+const pattern = (p, flags) => new RegExp(String(p).replaceAll('(?P<', '(?<'), flags);
+const groups = (m) => (m.groups ? { ...m.groups } : m.length > 1 ? m.slice(1).map((x) => x ?? null) : m[0]);
 const FNS = {
   toset: (a) => [...new Set(a.map(String))].sort(), tolist: (a) => [...a], tomap: (a) => a, tostring: String, tonumber: Number, tobool: (a) => a === true || a === 'true',
   length: (a) => (typeof a === 'string' || Array.isArray(a) ? a.length : Object.keys(a).length),
@@ -225,6 +227,10 @@ const FNS = {
   merge: (...a) => Object.assign({}, ...a), concat: (...a) => a.flat(), flatten: (a) => a.flat(Infinity), keys: sorted, values: (a) => sorted(a).map((k) => a[k]), contains: (a, b) => a.includes(b), lookup: (a, b, c) => a[b] ?? c, element: (a, b) => a[b % a.length], coalesce: (...a) => a.find((x) => x != null && x !== ''), distinct: (a) => [...new Set(a)], sort: (a) => [...a].sort(), reverse: (a) => [...a].reverse(),
   max: Math.max, min: Math.min, ceil: Math.ceil, floor: Math.floor, abs: Math.abs, sum: (a) => a.reduce((x, y) => x + y, 0), range: (a, b) => (b == null ? Array.from({ length: a }, (_, i) => i) : Array.from({ length: b - a }, (_, i) => a + i)),
   jsonencode: (a) => JSON.stringify(a), format: (f, ...a) => { let i = 0; return f.replace(/%(0?\d*)?[sdv%]/g, (m, w) => (m.endsWith('%') ? '%' : String(a[i++]).padStart(Number(w ?? 0), w?.[0] === '0' ? '0' : ' '))); },
+  startswith: (a, b) => String(a).startsWith(b), endswith: (a, b) => String(a).endsWith(b), trimprefix: (a, b) => (a.startsWith(b) ? a.slice(b.length) : a), trimsuffix: (a, b) => (b && a.endsWith(b) ? a.slice(0, -b.length) : a), substr: (a, i, n) => (n < 0 ? a.slice(i) : a.slice(i, i + n)),
+  compact: (a) => a.filter((x) => x != null && x !== ''), setunion: (...a) => [...new Set(a.flat())].sort(), zipmap: (a, b) => Object.fromEntries(a.map((k, i) => [k, b[i]])), slice: (a, i, j) => a.slice(i, j), index: (a, b) => { const i = a.indexOf(b); if (i < 0) throw new Error('item not found'); return i; }, one: (a) => { if (a.length > 1) throw new Error('must be a list, set, or tuple value with either zero or one elements'); return a[0] ?? null; }, anytrue: (a) => a.includes(true), alltrue: (a) => a.every((x) => x === true), jsondecode: (a) => JSON.parse(a),
+  regex: (p, s) => { const m = pattern(p).exec(s); if (!m) throw new Error('pattern did not match any part of the given string'); return groups(m); }, regexall: (p, s) => [...String(s).matchAll(pattern(p, 'g'))].map(groups),
+  cidrhost: (c, n) => { const [net, size] = c.split('/'); return quad(num(net) + (n < 0 ? 2 ** (32 - size) + n : n)); },
   cidrsubnet: (c, bits, n) => { const [net, size] = c.split('/'); const to = Number(size) + bits; return `${quad(num(net) + n * 2 ** (32 - to))}/${to}`; },
 };
 
@@ -260,11 +266,21 @@ export function evaluate(e, s) {
     case 'call': {
       const bad = checkCall(e);
       if (bad) throw new TfError([bad]);
+      if (e.fn === 'can' || e.fn === 'try') {
+        for (const x of e.a) {
+          try {
+            const v = evaluate(x, s);
+            if (hasUnknown(v)) return UNKNOWN;
+            if (v !== undefined) return e.fn === 'can' ? true : v;
+          } catch (err) { if (!(err instanceof TfError)) throw err; }
+        }
+        return e.fn === 'can' ? false : die('Error in function call', 'Call to function "try" failed: no expression succeeded.\n\nAt least one expression must produce a successful result.', e.pos);
+      }
       const a = e.a.map((x) => evaluate(x, s));
       if (e.fn === 'file') return s.read(a[0], e.pos);
-      if (!Object.hasOwn(FNS, e.fn)) sim(`${e.fn}() is a real Terraform function, but this site does not simulate it. Simulated here: file, ${Object.keys(FNS).join(', ')}.`);
+      if (!Object.hasOwn(FNS, e.fn)) sim(`${e.fn}() is a real Terraform function, but this site does not simulate it. Simulated here: file, can, try, ${Object.keys(FNS).join(', ')}.`);
       if (a.some(hasUnknown) && !['merge', 'concat', 'length', 'tolist'].includes(e.fn)) return UNKNOWN;
-      try { return FNS[e.fn](...a); } catch { return die('Invalid function argument', `Invalid value for a parameter of "${e.fn}".`, e.pos); }
+      try { return FNS[e.fn](...a); } catch (x) { return e.fn === 'regex' || e.fn === 'index' || e.fn === 'one' ? die('Error in function call', `Call to function "${e.fn}" failed: ${x.message}.`, e.pos) : die('Invalid function argument', `Invalid value for a parameter of "${e.fn}".`, e.pos); }
     }
     case 'ref': { const [root, ...rest] = e.path; return s.names && Object.hasOwn(s.names, root) ? rest.reduce(step, s.names[root]) : s.ref(e, step); }
     default: return null;

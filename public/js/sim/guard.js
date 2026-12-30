@@ -50,7 +50,7 @@ const wantsHelp = (args) => { const end = args.indexOf('--'); return (end < 0 ? 
 
 // ---- Docker
 
-const COUNT = { run: [1], start: [1], stop: [1], restart: [1], kill: [1], rm: [1], rmi: [1], exec: [2], 'compose exec': [2], inspect: [1], logs: [1, 1], pull: [1, 1], push: [1, 1], tag: [2, 2], history: [1, 1], build: [1, 1], ps: [0, 0], images: [0, 1], top: [1], login: [0, 1], 'network ls': [0, 0], 'network create': [1, 1], 'network inspect': [1], 'network connect': [2, 2], 'network disconnect': [2, 2], 'network rm': [1], 'volume ls': [0, 0], 'volume create': [0, 1], 'volume inspect': [1], 'volume rm': [1], 'system df': [0, 0], 'system prune': [0, 0] };
+const COUNT = { run: [1], create: [1], start: [1], stop: [1], restart: [1], kill: [1], rm: [1], rmi: [1], exec: [2], 'compose exec': [2], inspect: [1], logs: [1, 1], pull: [1, 1], push: [1, 1], tag: [2, 2], history: [1, 1], build: [1, 1], ps: [0, 0], images: [0, 1], top: [1], login: [0, 1], 'network ls': [0, 0], 'network create': [1, 1], 'network inspect': [1], 'network connect': [2, 2], 'network disconnect': [2, 2], 'network rm': [1], 'volume ls': [0, 0], 'volume create': [0, 1], 'volume inspect': [1], 'volume rm': [1], 'system df': [0, 0], 'system prune': [0, 0] };
 const many = (n) => `${n} argument${n === 1 ? '' : 's'}`;
 function docker(args) {
   const [cmd] = args;
@@ -79,7 +79,8 @@ function docker(args) {
   const real = DOCKER.cmd[path];
   if (!real) return none(`docker ${shown}`);
   const o = options(real[1]);
-  const stop = ['run', 'exec', 'compose exec'].includes(path);
+  if (path === 'run' || path === 'create') { o.set('net', '='); o.set('net-alias', '='); } // older names, which --help does not list
+  const stop = ['run', 'create', 'exec', 'compose exec'].includes(path);
   const buildx = path === 'build' ? 'buildx build' : shown;
   const usage = path === shown ? real[0].replace('docker build ', 'docker buildx build ') : real[0].replace(`docker ${path}`, `docker ${shown}`);
   const s = scan(rest, o, { stop });
@@ -105,6 +106,7 @@ export function distance(a, b, [swap, sub, ins, del] = [1, 1, 1, 1]) {
   return d[a.length][b.length];
 }
 const NEED = "error: You must provide one or more resources by argument or filename.\nExample resource specifications include:\n   '-f rsrc.yaml'\n   '--filename=rsrc.json'\n   '<resource> <name>'\n   '<resource>'";
+const NO_SELECTOR = 'error: one or more resources must be specified as <resource> <name> or <resource>/<name>';
 const see = (p) => `\nSee 'kubectl ${p} -h' for help and examples`;
 const CREATE_SERVICE = 'Create a service using a specified subcommand.\n\nAliases:\nservice, svc\n\nAvailable Commands:\n  clusterip      Create a ClusterIP service\n  externalname   Create an ExternalName service\n  loadbalancer   Create a LoadBalancer service\n  nodeport       Create a NodePort service\n\nUsage:\n  kubectl create service [flags] [options]\n\nUse "kubectl create service <command> --help" for more information about a given command.\nUse "kubectl options" for a list of global command-line options (applies to all commands).';
 function kubectl(args) {
@@ -165,6 +167,7 @@ function kubectl(args) {
     expose: () => (n || file ? null : NEED),
     apply: () => (file ? null : 'error: must specify one of -f and -k'),
     diff: () => (file ? null : 'error: must specify one of -f and -k'),
+    replace: () => (file ? null : 'error: must specify one of -f and -k'),
     create: () => (file ? null : 'error: must specify one of -f and -k'),
     scale: () => flags('replicas') ?? (n || file ? null : NEED),
     autoscale: () => flags('max') ?? (n || file ? null : NEED),
@@ -173,7 +176,7 @@ function kubectl(args) {
     'create configmap': one, 'create namespace': one, 'create secret generic': one, 'create job': one, 'create ingress': one,
     'create cronjob': () => flags('image', 'schedule') ?? one(),
     'create service clusterip': one, 'create service nodeport': one, 'create service loadbalancer': one,
-    'set image': () => (n || file ? null : NEED), 'set env': () => (n || file ? null : 'error: one or more resources must be specified as <resource> <name> or <resource>/<name>'), 'set resources': () => (n || file ? null : NEED),
+    'set image': () => (n || file ? null : NEED), 'set env': () => (n || file ? null : 'error: one or more resources must be specified as <resource> <name> or <resource>/<name>'), 'set resources': () => (n || file ? null : NEED), 'set selector': () => (n > 1 ? null : NO_SELECTOR),
     exec: () => (!n && !file ? 'error: pod, type/name or --filename must be specified' : tail.length ? null : n > 1 ? `error: exec [POD] [COMMAND] is not supported anymore. Use exec [POD] -- [COMMAND] instead${see('exec')}` : 'error: you must specify at least one command for the container'),
     patch: () => (has('p', 'patch', 'patch-file') ? (n || file ? null : NEED) : 'error: must specify --patch or --patch-file containing the contents of the patch'),
     label: () => (n > 1 || file ? (n > 2 || s.rest[0].includes('/') || file || has('list') ? null : 'error: at least one label update is required') : 'error: one or more resources must be specified as <resource> <name> or <resource>/<name>'),
@@ -209,7 +212,9 @@ function git(args) {
   if (rest[0] === '-h' || rest[0] === '--help') return help(usage, options(flags));
   if (cmd === 'remote' && rest[0] === 'add' && rest.slice(1).filter((a) => a[0] !== '-').length !== 2) return bad('usage: git remote add [<options>] <name> <url>', 129);
   if (LOOSE.has(cmd)) return null;
-  const s = scan(rest, options(flags), { abbrev: true, digits: true });
+  const o = options(flags);
+  if (cmd === 'diff') o.set('staged', ''); // the other name of --cached, which the usage text does not list
+  const s = scan(rest, o, { abbrev: true, digits: true });
   if (!s.bad) return null;
   const { long, short, needs } = s.bad;
   if (needs) return bad(needs.length > 1 ? `error: option \`${needs}' requires a value` : `error: switch \`${needs}' requires a value`, 129);

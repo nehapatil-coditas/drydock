@@ -140,7 +140,7 @@ export function seedRepo(w, root, history, { url, branch = 'main' } = {}) {
   }
   r.HEAD = { ref: branch };
   checkoutTree(w, root, r, {}, treeOf(r, headId(r)));
-  if (url) { w.remotes[url] = { objects: structuredClone(r.objects), heads: { main: r.heads.main } }; r.tracking = { 'origin/main': r.heads.main }; }
+  if (url) { w.remotes[url] = { objects: structuredClone(r.objects), heads: { main: r.heads.main } }; r.tracking = { 'origin/main': r.heads.main }; r.upstream = { main: 'origin/main' }; }
   syncDotGit(w, root);
   w.fs.user = prev;
   return r;
@@ -257,7 +257,7 @@ function continueRebase(w, root, r) {
     const msg = r.objects[id].msg;
     const conflicts = replay(w, root, r, id, { label: `${id.slice(0, 7)} (${msg})`, msg });
     st.todo.shift();
-    if (conflicts) { st.conflicts = conflicts; st.msg = msg; return { out: conflicts.map((p) => `CONFLICT (content): Merge conflict in ${p}`).join('\n'), err: `error: could not apply ${id.slice(0, 7)}... ${msg}\nhint: Resolve the conflicts, run "git add <file>", then "git rebase --continue".\nhint: To go back to where you started, run "git rebase --abort".`, code: 1 }; }
+    if (conflicts) { st.theirs = id; st.conflicts = conflicts; st.msg = msg; return { out: conflicts.map((p) => `CONFLICT (content): Merge conflict in ${p}`).join('\n'), err: `error: could not apply ${id.slice(0, 7)}... ${msg}\nhint: Resolve the conflicts, run "git add <file>", then "git rebase --continue".\nhint: To go back to where you started, run "git rebase --abort".`, code: 1 }; }
   }
   const tip = headId(r);
   r.heads[st.branch] = tip;
@@ -269,6 +269,14 @@ function continueRebase(w, root, r) {
 }
 
 function reachable(r, id) { return [...ancestors(r.objects, id)].sort((a, b) => Object.keys(r.objects).indexOf(b) - Object.keys(r.objects).indexOf(a)); }
+
+// How many commits a branch has that its upstream lacks, and the other way round.
+function apart(r, id, up) {
+  const a = ancestors(r.objects, id);
+  const b = ancestors(r.objects, up);
+  return { ahead: [...a].filter((x) => !b.has(x)).length, behind: [...b].filter((x) => !a.has(x)).length };
+}
+const upstream = (r, b = r.HEAD.ref) => { const n = r.upstream?.[b]; return n && r.tracking[n] ? n : null; };
 
 function decorations(r, id) {
   const d = [];
@@ -288,11 +296,10 @@ const sub = {
     if (args.some((a) => a === '-s' || a === '--short' || a === '--porcelain')) return [...s.unmerged.map((p) => `UU ${p}`), ...s.staged.map(([p, x]) => `${x}  ${p}`), ...s.modified.map(([p, x]) => ` ${x} ${p}`), ...s.untracked.map((p) => `?? ${p}`)].join('\n');
     const word = { A: 'new file', M: 'modified', D: 'deleted' };
     let out = r.HEAD.ref ? `On branch ${r.HEAD.ref}\n` : `HEAD detached at ${r.HEAD.id.slice(0, 7)}\n`;
-    const up = r.tracking[`origin/${r.HEAD.ref}`];
-    if (up) {
-      const ahead = [...ancestors(r.objects, headId(r))].filter((x) => !ancestors(r.objects, up).has(x)).length;
-      const behind = [...ancestors(r.objects, up)].filter((x) => !ancestors(r.objects, headId(r)).has(x)).length;
-      out += ahead && behind ? `Your branch and 'origin/${r.HEAD.ref}' have diverged, and have ${ahead} and ${behind} different commits each.\n` : ahead ? `Your branch is ahead of 'origin/${r.HEAD.ref}' by ${ahead} commit(s).\n` : behind ? `Your branch is behind 'origin/${r.HEAD.ref}' by ${behind} commit(s).\n` : `Your branch is up to date with 'origin/${r.HEAD.ref}'.\n`;
+    const name = upstream(r);
+    if (name) {
+      const { ahead, behind } = apart(r, headId(r), r.tracking[name]);
+      out += ahead && behind ? `Your branch and '${name}' have diverged,\nand have ${ahead} and ${behind} different commits each, respectively.\n  (use "git pull" if you want to integrate the remote branch with yours)\n` : ahead ? `Your branch is ahead of '${name}' by ${ahead} commit${ahead > 1 ? 's' : ''}.\n  (use "git push" to publish your local commits)\n` : behind ? `Your branch is behind '${name}' by ${behind} commit${behind > 1 ? 's' : ''}, and can be fast-forwarded.\n  (use "git pull" to update your local branch)\n` : `Your branch is up to date with '${name}'.\n`;
     }
     if (r.state?.kind === 'rebase') out += `\nYou are currently rebasing branch '${r.state.branch}'.\n`;
     if (r.state?.kind === 'merge') out += s.unmerged.length ? '\nYou have unmerged paths. Fix conflicts, "git add" them, then "git commit".\n' : '\nAll conflicts fixed but you are still merging. Run "git commit".\n';
@@ -377,7 +384,14 @@ const sub = {
     return diffTrees(a, b, only);
   },
   branch({ r, args }) {
-    const { f, _ } = getopt(args, 'u');
+    const { f, all, _ } = getopt(args, 'u set-upstream-to');
+    const to = f.u ?? f['set-upstream-to'];
+    if (to) {
+      const b = _[0] ?? r.HEAD.ref;
+      if (!r.tracking[to]) fail(`fatal: the requested upstream branch '${to}' does not exist\nhint:\nhint: If you are planning on basing your work on an upstream\nhint: branch that already exists at the remote, you may need to\nhint: run "git fetch" to retrieve it.\nhint:\nhint: If you are planning to push out a new local branch that\nhint: will track its remote counterpart, you may want to use\nhint: "git push -u" to set the upstream config as you push.\nhint: Disable this message with "git config set advice.setUpstreamFailure false"`, 128);
+      (r.upstream ??= {})[b] = to;
+      return `branch '${b}' set up to track '${to}'.`;
+    }
     if (f['show-current']) return r.HEAD.ref ?? '';
     if (f.d || f.D || f.delete) {
       for (const n of _) {
@@ -385,12 +399,21 @@ const sub = {
         if (n === r.HEAD.ref) fail(`error: Cannot delete branch '${n}' checked out here`);
         if (!f.D && !ancestors(r.objects, headId(r)).has(r.heads[n])) fail(`error: The branch '${n}' is not fully merged.\nIf you are sure you want to delete it, run 'git branch -D ${n}'.`);
         delete r.heads[n];
+        if (r.upstream) delete r.upstream[n];
       }
       return `Deleted branch ${_.join(', ')}.`;
     }
-    if (f.m || f.M) { const [to] = _.slice(-1); r.heads[to] = headId(r); delete r.heads[r.HEAD.ref]; r.HEAD = { ref: to }; return ''; }
+    if (f.m || f.M) { const [to] = _.slice(-1); if (to === r.HEAD.ref) return ''; r.heads[to] = headId(r); delete r.heads[r.HEAD.ref]; if (upstream(r)) { r.upstream[to] = r.upstream[r.HEAD.ref]; delete r.upstream[r.HEAD.ref]; } r.HEAD = { ref: to }; return ''; }
     if (_.length) { if (r.heads[_[0]]) fail(`fatal: a branch named '${_[0]}' already exists.`, 128); checkName(_[0]); r.heads[_[0]] = resolveRev(r, _[1], (x) => `fatal: not a valid object name: '${x}'`); return ''; }
-    const rows = Object.keys(r.heads).sort().map((n) => (n === r.HEAD.ref ? '* ' : '  ') + n + (f.v ? ` ${r.heads[n].slice(0, 7)} ${r.objects[r.heads[n]].msg}` : ''));
+    const wide = Math.max(...Object.keys(r.heads).map((n) => n.length));
+    const state = (n) => {
+      const up = upstream(r, n);
+      if (!up) return '';
+      const { ahead, behind } = apart(r, r.heads[n], r.tracking[up]);
+      const t = [ahead && `ahead ${ahead}`, behind && `behind ${behind}`].filter(Boolean).join(', ');
+      return all.v.length > 1 ? ` [${up}${t ? `: ${t}` : ''}]` : t ? ` [${t}]` : '';
+    };
+    const rows = Object.keys(r.heads).sort().map((n) => (n === r.HEAD.ref ? '* ' : '  ') + (f.v ? `${n.padEnd(wide)} ${r.heads[n].slice(0, 7)}${state(n)} ${r.objects[r.heads[n]].msg}` : n));
     if (f.a || f.r) rows.push(...Object.keys(r.tracking).map((n) => `  remotes/${n}`));
     return rows.join('\n');
   },
@@ -401,6 +424,7 @@ const sub = {
   },
   checkout({ w, root, r, args, rel }) {
     const dd = args.indexOf('--');
+    if (args.includes('--ours') || args.includes('--theirs')) return updated(sub.restore({ w, root, r, rel, args: args.filter((a) => a !== '--') }), args.filter((a) => a[0] !== '-').length);
     if (dd >= 0) return sub.restore({ w, root, r, rel, args: [...(dd ? ['--source=' + args[0]] : []), ...args.slice(dd + 1)] });
     const { f, _ } = getopt(args, 'b B');
     const cur = treeOf(r, headId(r));
@@ -417,8 +441,9 @@ const sub = {
     }
     const t = _[0] === '-' ? r.prev : _[0];
     if (!t) fail('fatal: missing branch or commit argument', 128);
-    if (!r.heads[t] && r.tracking[`origin/${t}`]) r.heads[t] = r.tracking[`origin/${t}`];
-    if (!r.heads[t] && (r.index[rel(t)] != null)) return sub.restore({ w, root, r, rel, args: [t] });
+    const fresh = !r.heads[t] && r.tracking[`origin/${t}`];
+    if (fresh) { r.heads[t] = fresh; (r.upstream ??= {})[t] = `origin/${t}`; }
+    if (!r.heads[t] && (r.index[rel(t)] != null)) return updated(sub.restore({ w, root, r, rel, args: _ }), _.length);
     const id = resolveRev(r, t, Object.assign((x) => `error: pathspec '${x}' did not match any file(s) known to git`, { code: 1 }));
     const to = treeOf(r, id);
     const s = status(w, root, r);
@@ -434,16 +459,27 @@ const sub = {
     r.HEAD = r.heads[t] ? { ref: t } : { id };
     r.reflog.unshift({ id, why: `checkout: moving to ${t}` });
     syncDotGit(w, root);
-    return r.heads[t] ? `Switched to branch '${t}'` : `Note: switching to '${t}'.\nYou are in 'detached HEAD' state. Commits made here belong to no branch.\nHEAD is now at ${id.slice(0, 7)} ${r.objects[id].msg}`;
+    return r.heads[t] ? `${fresh ? `branch '${t}' set up to track 'origin/${t}'.\n` : ''}Switched to ${fresh ? 'a new ' : ''}branch '${t}'` : `Note: switching to '${t}'.\nYou are in 'detached HEAD' state. Commits made here belong to no branch.\nHEAD is now at ${id.slice(0, 7)} ${r.objects[id].msg}`;
   },
   restore({ w, root, r, args, rel }) {
     const { f, _ } = getopt(args, 'source s');
     const src = f.source ?? f.s;
+    const side = f.ours ? 'ours' : f.theirs ? 'theirs' : null;
+    const other = r.state?.theirs;
     const from = src ? treeOf(r, resolveRev(r, src)) : f.staged ? treeOf(r, headId(r)) : r.index;
     for (const x of _) {
       const p = rel(x);
       const hits = Object.keys({ ...from, ...r.index }).filter((k) => !p || k === p || k.startsWith(p + '/'));
       if (!hits.length) fail(`error: pathspec '${x}' did not match any file(s) known to git`);
+      if (side) {
+        for (const k of hits.filter((h) => r.state?.conflicts?.includes(h))) {
+          const text = treeOf(r, side === 'ours' ? headId(r) : other)[k] ?? fail(`error: path '${k}' does not have ${side === 'ours' ? 'our' : 'their'} version`);
+          w.fs.nodes[`${root}/${k}`].c = text;
+        }
+        continue;
+      }
+      const open = !src && !f.staged && hits.find((h) => r.state?.conflicts?.includes(h));
+      if (open) fail(`error: path '${open}' is unmerged`);
       for (const k of hits) {
         if (f.staged || src) { if (k in from) r.index[k] = from[k]; else delete r.index[k]; }
         if (!f.staged || f.worktree) { if (k in from) { w.fs.mkdirp(dirname(`${root}/${k}`)); w.fs.nodes[`${root}/${k}`] = { t: 'f', m: 0o644, o: 'dev', ...w.fs.nodes[`${root}/${k}`], c: from[k] }; } }
@@ -464,7 +500,9 @@ const sub = {
     return '';
   },
   merge({ w, root, r, args }) {
-    const { f, _ } = getopt(args, 'm');
+    const { f, _ } = getopt(args, 'm message');
+    if (f.continue) { if (r.state?.kind !== 'merge') fail('fatal: There is no merge in progress (MERGE_HEAD missing).', 128); return sub.commit({ w, root, r, args: [] }); }
+    if (!_.length && upstream(r)) _.push(upstream(r));
     if (f.abort) { if (r.state?.kind !== 'merge') fail('fatal: There is no merge to abort (MERGE_HEAD missing).', 128); checkoutTree(w, root, r, workTree(w, root), treeOf(r, headId(r))); r.state = null; return ''; }
     const theirs = resolveRev(r, _[0] ?? fail('fatal: No remote for the current branch.', 128), Object.assign((x) => `merge: ${x} - not something we can merge`, { code: 1 }));
     requireClean(w, root, r, 'merge');
@@ -492,12 +530,13 @@ const sub = {
     }
     requireClean(w, root, r, 'rebase');
     if (!r.HEAD.ref) fail('simulator: rebase without a branch is real, but this site does not simulate it. Switch to a branch first.', 128);
-    const onto = resolveRev(r, _[0] ?? `origin/${r.HEAD.ref}`, (x) => `fatal: invalid upstream '${x}'`);
-    if (ancestors(r.objects, headId(r)).has(onto)) return `Current branch ${r.HEAD.ref} is up to date.`;
+    if (!_[0] && !upstream(r)) fail(`There is no tracking information for the current branch.\nPlease specify which branch you want to rebase against.\nSee git-rebase(1) for details.\n\n    git rebase '<branch>'\n\nIf you wish to set tracking information for this branch you can do so with:\n\n    git branch --set-upstream-to=<remote>/<branch> ${r.HEAD.ref}\n`);
+    const onto = resolveRev(r, _[0] ?? upstream(r), (x) => `fatal: invalid upstream '${x}'`);
     const tip = headId(r);
     const up = ancestors(r.objects, onto);
+    // A merge commit in between is dropped, and the commits are put in one line.
+    if (ancestors(r.objects, tip).has(onto) && !reachable(r, tip).some((x) => !up.has(x) && r.objects[x].parents.length > 1)) return `Current branch ${r.HEAD.ref} is up to date.`;
     if (up.has(tip)) { checkoutTree(w, root, r, treeOf(r, tip), treeOf(r, onto)); move(w, root, r, onto, 'rebase: fast-forward'); return `Successfully rebased and updated refs/heads/${r.HEAD.ref}.`; }
-    if (ancestors(r.objects, tip).has(onto)) return `Current branch ${r.HEAD.ref} is up to date.`;
     const todo = reachable(r, tip).filter((x) => !up.has(x) && r.objects[x].parents.length < 2).reverse();
     r.state = { kind: 'rebase', branch: r.HEAD.ref, orig: tip, todo, conflicts: [] };
     r.orig = tip;
@@ -561,22 +600,33 @@ const sub = {
     return news.length ? `From ${r.url}\n${news.map(([b, id]) => `   ${id.slice(0, 7)}  ${b} -> origin/${b}`).join('\n')}` : '';
   },
   pull(c) {
-    if (!c.r.url && !c.args.some((a) => a[0] !== '-')) fail(`There is no tracking information for the current branch.\nPlease specify which branch you want to ${c.args.includes('--rebase') ? 'rebase against' : 'merge with'}.\nSee git-pull(1) for details.\n\n    git pull <remote> <branch>\n\nIf you wish to set tracking information for this branch you can do so with:\n\n    git branch --set-upstream-to=<remote>/<branch> ${c.r.HEAD.ref}\n`);
+    if (!upstream(c.r) && !c.args.filter((a) => a[0] !== '-')[1]) fail(`There is no tracking information for the current branch.\nPlease specify which branch you want to ${c.args.includes('--rebase') ? 'rebase against' : 'merge with'}.\nSee git-pull(1) for details.\n\n    git pull <remote> <branch>\n\nIf you wish to set tracking information for this branch you can do so with:\n\n    git branch --set-upstream-to=<remote>/<branch> ${c.r.HEAD.ref}\n`);
     const out = sub.fetch(c);
-    const b = c.args.filter((a) => a[0] !== '-')[1] ?? c.r.HEAD.ref;
+    const b = c.args.filter((a) => a[0] !== '-')[1] ?? upstream(c.r).slice(7);
+    if (!c.r.tracking[`origin/${b}`]) fail(`fatal: couldn't find remote ref ${b}`);
     const next = c.args.includes('--rebase') ? sub.rebase({ ...c, args: [`origin/${b}`] }) : sub.merge({ ...c, args: [`origin/${b}`] });
     return typeof next === 'string' ? `${out}\n${next}`.trim() : next;
   },
   push({ w, r, args }) {
-    const { f, _ } = getopt(args.filter((a) => a !== '-u' && a !== '--set-upstream'));
+    const track = args.some((a) => a === '-u' || a === '--set-upstream');
+    const { f, _ } = getopt(args.filter((a) => a !== '-u' && a !== '--set-upstream'), 'o push-option');
+    const full = _[1]?.replace(/^\+/, '');
+    if (_[1]?.[0] === '+') f.f = true;
+    let into = null;
+    if (full?.includes(':')) { [_[1], into] = full.split(':').map((x) => x.replace(/^refs\/heads\//, '')); if (!_[1]) { _[1] = into; f.delete = true; } } else if (full) _[1] = full;
+    if (_[1] === 'HEAD' && r.HEAD.ref) _[1] = r.HEAD.ref;
+    if (r.url && !_[1] && !r.HEAD.ref) fail('fatal: You are not currently on a branch.\nTo push the history leading to the current (detached HEAD)\nstate now, use\n\n    git push origin HEAD:<name-of-remote-branch>\n', 128);
+    if (r.url && !_[1] && !upstream(r)) fail(`fatal: The current branch ${r.HEAD.ref} has no upstream branch.\nTo push the current branch and set the remote as upstream, use\n\n    git push --set-upstream origin ${r.HEAD.ref}\n\nTo have this happen automatically for branches without a tracking\nupstream, see 'push.autoSetupRemote' in 'git help config'.\n`, 128);
     if (_[1] && !r.heads[_[1]] && !f.delete && !f.d) fail(`error: src refspec ${_[1]} does not match any\nerror: failed to push some refs to '${_[0] === 'origin' ? r.url ?? 'origin' : _[0]}'`);
     const rem = w.remotes[r.url] ?? fail(_[0] ? NO_REMOTE(_[0]) : 'fatal: No configured push destination.\nEither specify the URL from the command-line or configure a remote repository using\n\n    git remote add <name> <url>\n\nand then push using the remote name\n', 128);
     if (_[0] && _[0] !== 'origin' && _[0] !== r.url) fail(NO_REMOTE(_[0]), 128);
-    const b = _[1] ?? r.HEAD.ref;
-    if (f.delete || f.d) { delete rem.heads[b]; delete r.tracking[`origin/${b}`]; return ` - [deleted] ${b}`; }
-    const id = r.heads[b] ?? fail(`error: src refspec ${b} does not match any\nerror: failed to push some refs to '${r.url}'`);
+    const from = _[1] ?? r.HEAD.ref;
+    const b = into || from;
+    if (f.delete || f.d) { if (!rem.heads[b]) fail(`error: unable to delete '${b}': remote ref does not exist\nerror: failed to push some refs to '${r.url}'`); delete rem.heads[b]; delete r.tracking[`origin/${b}`]; return ` - [deleted] ${b}`; }
+    const id = r.heads[from] ?? fail(`error: src refspec ${b} does not match any\nerror: failed to push some refs to '${r.url}'`);
     const old = rem.heads[b];
-    if (old === id) return 'Everything up-to-date';
+    const say = track ? `branch '${from}' set up to track 'origin/${b}'.\n` : '';
+    if (old === id) { if (track) { r.tracking[`origin/${b}`] = id; (r.upstream ??= {})[from] = `origin/${b}`; } return `${say}Everything up-to-date`; }
     if (rem.protected?.includes(b)) fail(`remote: error: GH006: Protected branch update failed for refs/heads/${b}.\nremote: error: Changes must be made through a pull request.\nTo ${r.url}\n ! [remote rejected] ${b} -> ${b} (protected branch hook declined)\nerror: failed to push some refs to '${r.url}'`);
     const ff = !old || ancestors(r.objects, id).has(old);
     const lease = f['force-with-lease'];
@@ -585,12 +635,15 @@ const sub = {
     for (const x of ancestors(r.objects, id)) rem.objects[x] = structuredClone(r.objects[x]);
     rem.heads[b] = id;
     r.tracking[`origin/${b}`] = id;
+    if (track) (r.upstream ??= {})[from] = `origin/${b}`;
     const ci = w.onPush?.(r.url, b, id, rem.objects[id]) ?? '';
-    return `To ${r.url}\n ${ff ? ' ' : '+'} ${(old ?? '0000000').slice(0, 7)}..${id.slice(0, 7)}  ${b} -> ${b}${ff ? '' : ' (forced update)'}${ci ? '\n' + ci : ''}`;
+    const what = old ? `${ff ? ' ' : '+'} ${old.slice(0, 7)}${ff ? '..' : '...'}${id.slice(0, 7)}  ${from} -> ${b}${ff ? '' : ' (forced update)'}` : `* [new branch]      ${from} -> ${b}`;
+    return `To ${r.url}\n ${what}${say ? `\n${say.trim()}` : ''}${ci ? '\n' + ci : ''}`;
   },
   'rev-parse'({ r, root, args }) { if (args[0] === '--show-toplevel') return root; if (args[0] === '--abbrev-ref') return r.HEAD.ref ?? 'HEAD'; const id = resolveRev(r, args.filter((a) => a[0] !== '-')[0]); return args.includes('--short') ? id.slice(0, 7) : id; },
 };
 
+const updated = (out, n) => out || `Updated ${n} path${n === 1 ? '' : 's'} from the index`;
 const NO_REMOTE = (x) => `fatal: '${x}' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.`;
 function checkName(n) { if (!/^[\w][\w./-]*$/.test(n) || n.endsWith('/') || n.includes('..')) fail(`fatal: '${n}' is not a valid branch name`, 128); }
 
@@ -605,7 +658,7 @@ function pickLike(w, root, r, args, reverse) {
     if (c.parents.length > 1) fail(`error: commit ${id} is a merge but no -m option was given.\nfatal: ${reverse ? 'revert' : 'cherry-pick'} failed`, 128);
     const msg = reverse ? `Revert "${c.msg}"` : c.msg;
     const conflicts = replay(w, root, r, id, { reverse, label: `${id.slice(0, 7)} (${c.msg})`, msg });
-    if (conflicts) { r.state = { kind: 'pick', conflicts, msg }; return { out: conflicts.map((p) => `CONFLICT (content): Merge conflict in ${p}`).join('\n'), err: `error: could not ${reverse ? 'revert' : 'apply'} ${id.slice(0, 7)}... ${c.msg}`, code: 1 }; }
+    if (conflicts) { r.state = { kind: 'pick', conflicts, msg, theirs: id }; return { out: conflicts.map((p) => `CONFLICT (content): Merge conflict in ${p}`).join('\n'), err: `error: could not ${reverse ? 'revert' : 'apply'} ${id.slice(0, 7)}... ${c.msg}`, code: 1 }; }
     out += `[${r.HEAD.ref ?? 'detached HEAD'} ${headId(r).slice(0, 7)}] ${msg}\n`;
   }
   return out;
@@ -627,6 +680,7 @@ export const git = {
       r.objects = structuredClone(rem.objects);
       for (const [b, id] of Object.entries(rem.heads)) r.tracking[`origin/${b}`] = id;
       r.heads.main = rem.heads.main;
+      r.upstream = { main: 'origin/main' };
       checkoutTree(w, root, r, {}, treeOf(r, r.heads.main));
       return `Cloning into '${root.split('/').pop()}'...\ndone.`;
     }
@@ -637,4 +691,4 @@ export const git = {
   },
 };
 
-export { headId, treeOf, status as repoStatus, isClean };
+export { headId, treeOf, status as repoStatus, isClean, ignored };
