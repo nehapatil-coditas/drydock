@@ -4,6 +4,7 @@ import { drawView, sendTraffic, viewsFor, viewName, esc } from './viz.js';
 import { drawShip, runShip } from './ship.js';
 import { play } from './sound.js';
 import { Terminal } from './terminal.js';
+import { divider } from './panes.js';
 import { REFERENCE } from './reference.js';
 import { LESSONS, PATH, START, lessonFor, trackOf } from './learn/index.js';
 import { WORDS } from './learn/words.js';
@@ -194,13 +195,19 @@ function labPage(id) {
   const teach = lessonFor(isInc ? 'start-incident' : id);
   document.title = `${lab.title} - DevOps by Doing`;
 
+  const bar = (name, way, label) => `<div class="divide" role="separator" tabindex="0" aria-orientation="${way}" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" title="Drag to resize. Double-click to reset." data-divide="${name}" data-testid="lab-divider-${name}"></div>`;
   app.innerHTML = `<div class="work ${isInc ? 'inc' : ''}">
     <aside class="brief" tabindex="0" aria-label="Instructions"><p class="crumb"><a href="#/">Learn</a> / ${isInc ? `Incident, ${esc(lab.topic)}` : lab.track === 'sandbox' ? 'Sandbox' : esc(TRACKS.find((t) => t.id === lab.track).name)}</p><h1>${esc(lab.title)}</h1>${teach ? `<p class="teach">${store.learned(teach.id) ? 'Need a reminder?' : 'New to this?'} <a href="#/learn/${teach.id}" data-testid="lab-lesson-link">Read the lesson: ${esc(teach.title)}</a></p>` : ''}<div id="guide"></div>${!isInc && !isBox ? `<details class="kitbox" ${matchMedia('(min-width: 900px)').matches ? 'open' : ''}><summary data-testid="lab-kit-toggle">Commands you need</summary><p class="quiet">Click one to put it in the terminal. Then replace the words in CAPITALS.</p>${kitList(id, true)}</details>` : ''}</aside>
+    ${bar('left', 'vertical', 'Width of the instructions')}
     <section class="desk"><div class="panel"><div class="tabs" role="tablist">${viewsFor(lab).map((v) => `<button role="tab" data-view="${v}" data-testid="view-tab-${v}">${viewName(v)}</button>`).join('')}<button role="tab" data-view="editor" data-testid="view-tab-editor">Files and editor</button></div><div class="view" id="view" tabindex="0" role="tabpanel"></div></div>
+      ${bar('top', 'horizontal', 'Height of the panel above the terminal')}
       <div class="term" id="term"><div class="bar2"><span>Simulated terminal</span><button id="undo" data-testid="terminal-undo-button">Undo last command</button><button id="reset" data-testid="terminal-reset-button">Reset</button></div>
         <p class="task" aria-hidden="true"></p><div class="t-scroll"><div class="t-out" role="log" aria-live="polite"></div><label class="t-in"><span class="t-prompt"></span><textarea rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Terminal input. Press Escape to leave." enterkeyhint="go" data-testid="terminal-input"></textarea></label></div><div class="keys" role="group" aria-label="Extra keys">${[['Tab', 'Tab'], ['ArrowUp', 'Up'], ['ArrowDown', 'Down'], ...['|', '/', '-', '~', '$', '"', "'", '>', '*'].map((k) => [k, k])].map(([k, t]) => `<button data-key="${esc(k)}">${esc(t)}</button>`).join('')}<button class="go" data-key="Enter" data-testid="terminal-run-button">Run</button></div></div></section></div>`;
 
   const term = new Terminal($('#term'), (line) => run(line));
+  // The last line of the terminal stays in sight while its size changes.
+  const resized = (change) => { const t = term.box; const end = t.scrollHeight - t.scrollTop - t.clientHeight < 8; change(); if (end) t.scrollTop = t.scrollHeight; };
+  app.querySelectorAll('[data-divide]').forEach((b) => divider(b, { name: b.dataset.divide, resized }));
 
   $('.brief').addEventListener('click', (e) => { const b = e.target.closest('[data-kit]'); if (b) { term.offer(b.dataset.kit); play('click'); } });
 
