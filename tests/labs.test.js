@@ -38,3 +38,60 @@ test('replaying the same commands gives the same world', () => {
   const run = () => { const w = createWorld(lab); lab.steps.flatMap((s) => s.solve).forEach((a) => act(w, a)); return JSON.stringify([w.fs.nodes, w.k8s, w.docker, w.seen]); };
   assert.equal(run(), run());
 });
+
+// A learner's own way must count too. Earlier steps use the published solution, then the step is solved differently.
+const DF = '/home/dev/shop/Dockerfile';
+const ORDERS = '/home/dev/manifests/orders.yaml';
+const solved = (id) => ALL.find((l) => l.id === id).steps.flatMap((s) => s.solve);
+const lastEdit = (id, path) => solved(id).findLast((a) => a.edit === path);
+const OTHER_WAYS = [
+  ['docker-run', 3, ['docker exec web ls -l /usr/share/nginx/html']],
+  ['docker-build', 2, ["sed -i 's/Hello from the shop/Good morning/' server.js", { edit: DF, content: 'FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nRUN npm ci\nCMD ["node", "server.js"]\n' }, 'docker build -t shop:2 .', 'docker rm -f shop', 'docker run -d --name shop -p 3000:3000 shop:2']],
+  ['docker-build', 3, [{ edit: DF, content: 'FROM node:22-alpine\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci\nCOPY ./ ./\nCMD ["node", "server.js"]\n' }, 'docker build -t shop:3 .']],
+  ['docker-build', 4, ["sed -i 's/Hello from the shop/Hello everyone/' server.js", 'docker build -t shop:4 .']],
+  ['docker-build', 4, ["sed -i 's/the shop/my shop/' server.js && docker build -t shop:4 .", 'docker images']],
+  ['docker-network', 4, ['docker rm -f store; docker run --rm -v shopdata:/data alpine:3.20 cat /data/orders.txt', 'docker ps -a']],
+  ['git-conflict', 1, ['git log --graph --all']],
+  ['git-remote', 2, ['git fetch', 'git status']],
+  ['k8s-config', 4, ["kubectl get secret api-secret -o jsonpath='{.data.DB_PASSWORD}' | base64 -d; echo", 'kubectl get pods']],
+  ['k8s-yaml', 3, ['kubectl label pod hello app=hello']],
+  ['k8s-write', 5, ["sed -i 's/web:1.0/web:1.1/' web.yaml", 'kubectl apply -f web.yaml', 'kubectl rollout status deploy/web']],
+  ['k8s-rollout', 3, ['kubectl set image deploy/web web=shop/web:1.2', 'kubectl get pods']],
+  ['tf-first', 4, ['terraform plan', 'ls']],
+  ['tf-write', 6, [lastEdit('tf-write', '/home/dev/infra/main.tf') ?? 'ls', 'terraform plan && ls']],
+  ['tf-variables', 6, [...ALL.find((l) => l.id === 'tf-variables').steps[5].solve.filter((a) => a.edit), 'terraform apply -auto-approve', 'terraform output bucket_name', 'ls']],
+];
+for (const [id, n, acts] of OTHER_WAYS) test(`${id} step ${n} accepts another correct way: ${acts.map((a) => a.edit ?? a).join(' / ').slice(0, 90)}`, () => {
+  const lab = ALL.find((l) => l.id === id);
+  const w = createWorld(lab);
+  lab.steps.slice(0, n - 1).forEach((s) => s.solve.forEach((a) => act(w, a)));
+  const { check } = lab.steps[n - 1];
+  assert.ok(!check(w), 'already complete before it is attempted');
+  const log = acts.map((a) => { const r = act(w, a); return `$ ${a.edit ?? a}\n${r.out}${r.err}`; });
+  assert.ok(check(w), log.join('\n'));
+});
+
+test('fixing every mistake at once does not leave a lab stuck', () => {
+  const lab = ALL.find((l) => l.id === 'k8s-fix');
+  const w = createWorld(lab);
+  act(w, lastEdit('k8s-fix', ORDERS));
+  act(w, 'kubectl apply -f orders.yaml');
+  act(w, 'kubectl get pods');
+  lab.steps.forEach((s, i) => assert.ok(s.check(w), `step ${i + 1}`));
+});
+
+test('a restored file counts whatever the learner wrote in it', () => {
+  const lab = ALL.find((l) => l.id === 'aws-s3');
+  const w = createWorld(lab);
+  const own = (a) => (typeof a === 'string' ? a.replace(/version 2/gi, 'my new page') : { ...a, content: a.content.replace(/version 2/gi, 'my new page') });
+  lab.steps.slice(0, 3).forEach((s) => s.solve.forEach((a) => act(w, own(a))));
+  assert.ok(lab.steps[2].check(w));
+});
+
+test('the docker-build step still needs a changed greeting and a cached install', () => {
+  const lab = ALL.find((l) => l.id === 'docker-build');
+  const w = createWorld(lab);
+  lab.steps.slice(0, 3).forEach((s) => s.solve.forEach((a) => act(w, a)));
+  act(w, 'docker build -t shop:4 .');
+  assert.ok(!lab.steps[3].check(w));
+});

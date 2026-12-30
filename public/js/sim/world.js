@@ -67,6 +67,8 @@ export class World {
 
   path(p) { return resolvePath(p, this.cwd); }
   saw(re) { return this.seen.some((s) => re.test(s)); }
+  // The outputs from the last one that matches: what the learner saw since then.
+  since(re) { return this.seen.slice(Math.max(0, this.seen.findLastIndex((s) => re.test(s)))); }
   id(seed, len = 12) { return hash(`${seed}:${this.tick}:${(this.idn = (this.idn ?? 0) + 1)}`).slice(0, len); }
   now() { return new Date(Date.UTC(2027, 0, 4, 9, 0, 0) + this.tick * 20000); }
 

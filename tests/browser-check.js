@@ -322,6 +322,57 @@ async function writing() {
   await q.screenshot({ path: join(shots, 'writing-phone.png') });
 }
 
+// The bars between the panels: drag, arrow keys, limits, reset, and the size is still there after a reload.
+async function dividers() {
+  const p = await open(1366, 820);
+  await go(p, '#/lab/docker-build');
+  const sizes = () => p.evaluate(() => ['.brief', '.panel', '.term'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return s === '.brief' ? r.width : r.height; }));
+  const drag = async (name, dx, dy) => {
+    const r = await (await p.$(T(`lab-divider-${name}`))).boundingBox();
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+    await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx, y + dy, { steps: 5 }); await p.mouse.up();
+  };
+  const near = (a, b, what) => assert.ok(Math.abs(a - b) < 3, `${what}: ${a} instead of ${b}`);
+  const start = await sizes();
+  await drag('left', 150, 0);
+  await drag('top', 0, -120);
+  const moved = await sizes();
+  near(moved[0], start[0] + 150, 'the instructions are wider');
+  near(moved[2], start[2] + 120, 'the terminal is taller');
+  await p.screenshot({ path: join(shots, 'dividers.png') });
+  await p.reload({ waitUntil: 'load' });
+  await p.waitForSelector(T('terminal-input'));
+  (await sizes()).forEach((n, i) => near(n, moved[i], 'remembered after a reload'));
+  await go(p, '#/lab/tf-first');
+  near((await sizes())[0], moved[0], 'the same in another lab');
+  await type(p, 'edit main.tf');
+  await p.waitForSelector(T('editor-input'));
+  near((await sizes())[1], moved[1], 'the same with a file open');
+  for (const [name, far] of [['left', [2000, 0]], ['left', [-2000, 0]], ['top', [0, 2000]], ['top', [0, -2000]]]) {
+    await drag(name, ...far);
+    const now = await sizes();
+    assert.ok(now[0] >= 239 && now[1] >= 99 && now[2] >= 139 && (await overflow(p)) <= 0, `no panel disappears: ${now}`);
+    assert.ok(await p.evaluate(() => document.querySelector('.desk').getBoundingClientRect().width >= 400), 'room for the terminal');
+  }
+  await p.focus(T('lab-divider-top'));
+  const low = (await sizes())[1];
+  await p.keyboard.press('ArrowDown');
+  assert.ok((await sizes())[1] > low + 10, 'the arrow keys move it');
+  await p.click(T('lab-divider-top'), { count: 2 });
+  await p.click(T('lab-divider-left'), { count: 2 });
+  await p.click(T('editor-cancel-button'));
+  (await sizes()).forEach((n, i) => near(n, start[i], 'back to the start'));
+  await p.setViewport({ width: 700, height: 900 });
+  assert.equal(await p.$eval(T('lab-divider-top'), (e) => getComputedStyle(e).display), 'none');
+  // A greeting that still says Hello is a changed greeting.
+  await p.setViewport({ width: 1366, height: 820 });
+  await go(p, '#/lab/docker-build');
+  for (let i = 0; i < 3; i++) { await p.click(T('lab-solution-button')); await p.click(T('lab-run-solution-button')); }
+  await type(p, "sed -i 's/the shop/my shop/' server.js");
+  await type(p, 'docker build -t shop:4 .');
+  await p.waitForSelector('.win');
+}
+
 // Everything by touch on a phone: every lab and incident is solved, every lesson example is run and every question answered.
 const hand = async (width = 360, height = 640) => { const p = await open(width, height); await p.setViewport({ width, height, isMobile: true, hasTouch: true }); return p; };
 const phoneLabs = (part) => async () => {
@@ -569,7 +620,7 @@ async function flooded() {
   }
 }
 
-const all = { lessons1: lessons(0), lessons2: lessons(1), simulations, architecturesTab, archPhone1: architecturesPhone(0), archPhone2: architecturesPhone(1), writing, simsPhone1: simulationsPhone(0), simsPhone2: simulationsPhone(1), simsPhone3: simulationsPhone(2), phoneLabs1: phoneLabs(0), phoneLabs2: phoneLabs(1), phoneLabs3: phoneLabs(2), phoneLessons1: phoneLessons(0), phoneLessons2: phoneLessons(1), phoneEditor, phoneSideways, everyLab, homePage, incidentsTab, firstVisit, motionAndSound, touch, loadAndTraffic, reducedMotion, shop, flooded, solveByTyping, awsAnswers, incident, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
+const all = { lessons1: lessons(0), lessons2: lessons(1), simulations, architecturesTab, archPhone1: architecturesPhone(0), archPhone2: architecturesPhone(1), writing, dividers, simsPhone1: simulationsPhone(0), simsPhone2: simulationsPhone(1), simsPhone3: simulationsPhone(2), phoneLabs1: phoneLabs(0), phoneLabs2: phoneLabs(1), phoneLabs3: phoneLabs(2), phoneLessons1: phoneLessons(0), phoneLessons2: phoneLessons(1), phoneEditor, phoneSideways, everyLab, homePage, incidentsTab, firstVisit, motionAndSound, touch, loadAndTraffic, reducedMotion, shop, flooded, solveByTyping, awsAnswers, incident, desktop: () => layouts(1366, 820, 'light'), night: () => layouts(1366, 820, 'dark'), phone: () => layouts(360, 760, 'light'), pane: () => layouts(720, 900, 'light') };
 // Names after the command run only those parts.
 const names = process.argv.slice(2);
 const jobs = Object.fromEntries(Object.entries(all).filter(([n]) => !names.length || names.includes(n)));
